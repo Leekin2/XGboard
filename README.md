@@ -1,0 +1,76 @@
+# XGboard
+
+LSPosed module for Gboard on Xiaomi HyperOS.
+
+**[Download v1.0 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.0)**
+
+---
+
+## Features (English)
+
+### Keyboard
+- **Glass keyboard:** Blurred and translucent background like HyperOS frosted glass; adjustable transparency.
+- **Light & dark glass themes:** White glass in light mode, black glass in dark mode; follows the system theme.
+- **Square keys:** Enter, `?123`, Shift, and Backspace match the letter key shape instead of rounded pills.
+- **Apply glass theme now:** Button to reinstall the glass theme and restart Gboard.
+- **Keyboard bottom padding:** Raises the keyboard by `0–48 dp`.
+- **Full-screen keyboard optimization:** Connects Gboard to Xiaomi's keyboard bottom bar (clipboard, keyboard switcher).
+
+### Bottom Bar
+- **Compact bottom bar:** Shrinks Xiaomi's bottom bar from `55 dp` to `36 dp` while keeping both buttons.
+- **Frosted glass bar:** Uses the same glass effect as the keyboard.
+- **Cursor bar:** Positioned higher so it does not touch the gesture indicator.
+
+### Clipboard
+- **No item limit** (Xiaomi keeps 20 items).
+- **No time limit** (Xiaomi deletes items after 72 hours).
+- **Matching color:** Clipboard panel matches the bottom bar color.
+- **Pin items:** Swipe right on an item to pin it to the top.
+- **Clipboard groups:** Links, texts, etc. — double-tap the Clipboard tab to switch.
+
+### Hidden Gboard Features
+- Grammar check, inline completion (Smart Compose), key shape selection, spacebar long-press cursor touchpad, vibration strength adjustment, toggle to hide suggestions, Bluetooth microphone option.
+- Swipe down to dismiss the keyboard.
+- `Shift + Backspace` deletes forward.
+
+### App
+- **Two styles:** HyperOS or Material.
+- **Five languages:** Turkish, English, Russian, Spanish, Chinese.
+
+---
+
+## Özellikler (Türkçe)
+
+### Klavye
+- **Cam klavye:** Arka plan HyperOS buzlu camı gibi bulanık ve şeffaf; şeffaflık ayarlanabilir.
+- **Açık ve koyu cam tema:** Açık modda beyaz, koyu modda siyah cam; klavye sistem temasını takip eder.
+- **Kare tuşlar:** Enter, `?123`, Shift ve Sil yuvarlak hap yerine harf tuşlarıyla aynı şekilde.
+- **Cam temasını şimdi uygula:** Cam temayı yeniden kurar ve Gboard'u yeniden başlatır.
+- **Klavye alt boşluğu:** Klavyeyi `0–48 dp` yukarı alır.
+- **Tam ekran klavye optimizasyonu:** Gboard'u Xiaomi'nin klavye alt barına bağlar (pano, klavye değiştirici).
+
+### Alt bar
+- **İnce alt bar:** Xiaomi'nin alt barı `55 dp`'den `36 dp`'ye iner, iki düğme de kalır.
+- **Buzlu cam bar:** Bar da klavyeyle aynı camı kullanır.
+- **İmleç çubuğu:** Daha yukarıda, hareket çizgisine değmez.
+
+### Pano
+- **Kayıt sayısı sınırı yok** (Xiaomi 20 kayıt tutar).
+- **Süre sınırı yok** (Xiaomi kayıtları 72 saat sonra siler).
+- **Uyumlu renk:** Pano paneli alt barla aynı renkte.
+- **Sabitleme:** Kaydı sağa kaydırınca en üste sabitlenir.
+- **Pano grupları:** Bağlantılar, metinler, … — değiştirmek için Pano sekmesine çift dokunun.
+
+### Gizli Gboard özellikleri
+- Dilbilgisi denetimi, satır içi tamamlama (Smart Compose), tuş şekli seçimi, boşluğa uzun basınca imleç dokunmatik alanı, titreşim gücü ayarı, önerileri kapatma düğmesi, Bluetooth mikrofon seçeneği.
+- Klavyeyi aşağı kaydırarak kapatma.
+- `Shift + Sil` ileriye doğru siler.
+
+### Uygulama
+- **İki görünüm:** HyperOS veya Material.
+- **Beş dil:** Türkçe, İngilizce, Rusça, İspanyolca, Çince.
+
+---
+
+## License
+[GPL-3.0](LICENSE)
