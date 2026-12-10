@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xposed_description">Transparencia de cristal de HyperOS, barra de teclado de Xiaomi y mejoras del portapapeles para Gboard</string>
+</resources>

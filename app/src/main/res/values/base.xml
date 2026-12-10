@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XGboard</string>
+    <string name="xposed_description">HyperOS glass transparency, Xiaomi keyboard bar and clipboard improvements for Gboard</string>
+</resources>

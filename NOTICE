@@ -1,0 +1,10 @@
+XGboard - GPL-3.0 (see LICENSE)
+
+assets/glass.dex is the unmodified compiled Frosted Glass / MiGlass runtime
+(package dev.jason.gboardpatches.extension.frostedglass) taken from
+"Gboard-HyperMiGlass-Dark", which builds on jasonwu1994/Gboard-patches (GPL-3.0):
+https://github.com/jasonwu1994/Gboard-patches
+The bundled "Hyper MiGlass Dark" theme comes from the same build.
+
+The HyperOS bottom-bar handling follows the approach of RC1844/MIUI_IME_Unlock,
+HyperCeiler and jiangshangwan/ClipboardFix (HyperClipFix); no code was copied from them.

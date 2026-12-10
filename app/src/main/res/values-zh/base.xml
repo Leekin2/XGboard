@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xposed_description">为 Gboard 提供 HyperOS 毛玻璃透明、小米键盘栏和剪贴板增强</string>
+</resources>

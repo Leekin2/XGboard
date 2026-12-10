@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+out/
+local.properties
+*.apk
+*.ap_
+*.aab
+.DS_Store
+Thumbs.db
