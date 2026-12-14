@@ -218,6 +218,7 @@ private val EXTRAS = listOf(
     Toggle(XG, Prefs.EMOJI_EXTRAS, false, R.string.t_emoji_extras, R.string.s_emoji_extras, Icons.Rounded.AddReaction),
     Toggle(XG, Prefs.TRANSLATE_UNLIMIT, false, R.string.t_translate_unlimit, R.string.s_translate_unlimit, Icons.Rounded.Translate),
     Toggle(XG, Prefs.PIXEL_EXTRAS, false, R.string.t_pixel_extras, R.string.s_pixel_extras, Icons.Rounded.Tune),
+    Toggle(XG, Prefs.FOLDABLE_SPLIT, false, R.string.t_foldable_split, R.string.s_foldable_split, Icons.Rounded.DevicesFold),
 )
 
 private val GESTURES = listOf(
