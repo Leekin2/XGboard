@@ -77,13 +77,24 @@ final class EngineLocale {
         }
     }
 
+    private static final java.util.Map<String, Integer> NAV_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int navId(Resources res, String pkg) {
+        Integer id = NAV_IDS.get(pkg);
+        if (id == null) {
+            id = res.getIdentifier("clipboard_top_navigator", "id", pkg);
+            NAV_IDS.put(pkg, id);
+        }
+        return id;
+    }
+
     /** The clipboard panel's tab strip (com.miui.phrase id clipboard_top_navigator), if present. */
     private static View navigator(View root) {
         if (root == null) return null;
         try {
             Resources res = root.getResources();
-            int id = res.getIdentifier("clipboard_top_navigator", "id", "com.miui.phrase");
-            if (id == 0) id = res.getIdentifier("clipboard_top_navigator", "id", root.getContext().getPackageName());
+            int id = navId(res, "com.miui.phrase");
+            if (id == 0) id = navId(res, root.getContext().getPackageName());
             return id == 0 ? null : root.findViewById(id);
         } catch (Throwable t) {
             return null;

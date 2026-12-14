@@ -40,7 +40,7 @@
     <string name="blur_title">毛玻璃栏</string>
     <string name="blur_summary">栏位以毛玻璃效果显示其后的列表</string>
     <string name="open_lsposed">打开 LSPosed</string>
-    <string name="open_lsposed_summary">作用域：Gboard、系统框架、剪贴板和常用语、设备互联</string>
+    <string name="open_lsposed_summary">作用域：Gboard、系统框架、剪贴板和常用语、设备互联、设置</string>
     <string name="about_summary">适用于 HyperOS 的 Gboard 模块</string>
     <string name="opacity">背景透明度</string>
     <string name="blur_strength">模糊强度</string>
@@ -51,6 +51,8 @@
     <string name="s_fullscreen">将 Gboard 接入小米键盘底栏（剪贴板、键盘切换）。其他剪贴板功能依赖此项</string>
     <string name="t_sink">键盘下沉</string>
     <string name="s_sink">去除 Gboard 自带的底部留白，使键盘与小米输入法对齐</string>
+    <string name="t_kashi_bar">增强键盘栏</string>
+    <string name="s_kashi_bar">底栏按钮 13 种快捷功能、长按菜单、底栏与剪贴板跟随键盘颜色、置顶、无限历史</string>
     <string name="t_compact">精简底栏</string>
     <string name="s_compact">将小米底栏从 55dp 缩小到 36dp，按钮保留</string>
     <string name="t_glass">毛玻璃透明</string>
@@ -70,7 +72,7 @@
     <string name="t_panel_color">剪贴板面板颜色统一</string>
     <string name="s_panel_color">让剪贴板面板与下方键盘栏颜色一致</string>
     <string name="t_soft_glass">柔和玻璃剪贴板背景</string>
-    <string name="s_soft_glass">为剪贴板面板添加玻璃效果。手势提示线显示时底栏按钮会重影，请先在系统设置中隐藏手势提示线</string>
+    <string name="s_soft_glass">为剪贴板面板添加玻璃效果</string>
     <string name="t_pin">剪贴板置顶</string>
     <string name="s_pin">在面板中右滑记录即可置顶</string>
     <string name="t_groups">剪贴板分组</string>
@@ -91,8 +93,30 @@
     <string name="s_close_suggestions">为主动建议栏添加关闭按钮</string>
     <string name="t_bt_mic">蓝牙麦克风</string>
     <string name="s_bt_mic">在语音输入中启用“使用蓝牙麦克风”选项</string>
+    <string name="t_ai_writing">AI 写作工具</string>
+    <string name="s_ai_writing">像 Pixel 一样校对、改写和调整语气，支持所有语言</string>
+    <string name="t_adv_voice">高级语音输入</string>
+    <string name="s_adv_voice">Pixel 语音输入：自动标点、语音编辑、长时听写</string>
+    <string name="t_rambler">自然语音听写（Rambler）</string>
+    <string name="s_rambler">自然说话时自动整理和语音编辑</string>
+    <string name="t_rambler_verbatim">逐字听写模式</string>
+    <string name="s_rambler_verbatim">原样保留说出的内容，不自动改写</string>
+    <string name="t_emoji_kitchen">Emoji Kitchen 浏览</string>
+    <string name="s_emoji_kitchen">Emoji Kitchen 展开按钮和混合动画</string>
+    <string name="t_emoji_extras">智能表情建议</string>
+    <string name="s_emoji_extras">语义表情预测、情绪推荐和全场景快捷表情栏</string>
+    <string name="t_translate_unlimit">解除翻译字数限制</string>
+    <string name="s_translate_unlimit">移除 Gboard 翻译输入框的字符数上限</string>
+    <string name="t_pixel_extras">额外 Pixel 键盘增强</string>
+    <string name="s_pixel_extras">中英数字混输、标点空格优化、顶部工具栏自定义与语言排序</string>
     <string name="t_swipe_dismiss">下滑收起键盘</string>
     <string name="s_swipe_dismiss">在键盘上方的工具栏向下滑动即可收起键盘</string>
     <string name="t_shift_delete">Shift + 删除 向后删除</string>
     <string name="s_shift_delete">按住 Shift 再按删除键，删除光标右侧的字符</string>
+    <string name="wt_req_title">写作工具所需组件</string>
+    <string name="wt_req_both">AI 写作工具需要 Gboard Beta 和 Android AICore。请同时安装这两项以启用此功能。</string>
+    <string name="wt_req_gboard_beta">AI 写作工具需要 Gboard Beta。请在 Google Play 中更新至测试版。</string>
+    <string name="wt_req_aicore">AI 写作工具需要 Android AICore。请安装以启用此功能。</string>
+    <string name="wt_download_gboard">Gboard Beta · 立即下载</string>
+    <string name="wt_download_aicore">Android AICore · 立即下载</string>
 </resources>

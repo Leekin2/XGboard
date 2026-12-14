@@ -52,6 +52,8 @@ final class GlassRuntime {
     void onWindowHidden(Object service) { invoke(hidden, service); }
 
     private static void invoke(Method method, Object... args) {
-        try { method.invoke(null, args); } catch (Throwable ignored) { }
+        try { method.invoke(null, args); } catch (Throwable failure) {
+            android.util.Log.w(XGboardModule.TAG, "glass runtime call failed: " + method.getName(), failure);
+        }
     }
 }

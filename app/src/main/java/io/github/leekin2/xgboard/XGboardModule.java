@@ -53,18 +53,30 @@ public final class XGboardModule extends XposedModule {
     @Override
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
         ClipFixEngine e = engine;
-        if (e != null) try { e.onPackageLoaded(param); } catch (Throwable f) { error("engine " + param.getPackageName(), f); }
+        if (e != null && shouldRunClipFix(param.getPackageName())) {
+            try { e.onPackageLoaded(param); } catch (Throwable f) { error("engine " + param.getPackageName(), f); }
+        }
     }
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         ClipFixEngine e = engine;
-        if (e != null) try { e.onPackageReady(param); } catch (Throwable f) { error("engine ready " + param.getPackageName(), f); }
+        if (e != null && shouldRunClipFix(param.getPackageName())) {
+            try { e.onPackageReady(param); } catch (Throwable f) { error("engine ready " + param.getPackageName(), f); }
+        }
+        if (param.isFirstPackage() && KashiBridge.enabled(prefs)) {
+            try {
+                if ("com.miui.phrase".equals(param.getPackageName())) KashiBridge.installPhrase(this, param.getClassLoader());
+                else if ("com.android.settings".equals(param.getPackageName())) KashiBridge.installSettings(this, param.getClassLoader());
+            } catch (Throwable failure) {
+                error("kashi bar " + param.getPackageName(), failure);
+            }
+        }
         if (!GBOARD.equals(param.getPackageName()) || !param.isFirstPackage()) return;
+        // Skip Gboard side processes (e.g. :train): keyboard UI, flags and dictation live in the main process.
+        if (!GBOARD.equals(android.app.Application.getProcessName())) return;
         ClassLoader loader = param.getClassLoader();
-        // The keyboard window lives in the main process; side processes only need the extras.
-        boolean main = GBOARD.equals(android.app.Application.getProcessName());
-        if (main) try {
+        try {
             installGlass(loader);
             info("glass hooks ready");
         } catch (Throwable failure) {
@@ -75,12 +87,34 @@ public final class XGboardModule extends XposedModule {
         } catch (Throwable failure) {
             error("extras unavailable", failure);
         }
-        if (main && flag(Prefs.COMPACT_BAR, true)) {
+        if (KashiBridge.enabled(prefs)) {
+            try {
+                KashiBridge.installKeyboard(this, flag(Prefs.COMPACT_BAR, true));
+            } catch (Throwable failure) {
+                error("kashi bar unavailable", failure);
+            }
+        }
+        if (flag(Prefs.COMPACT_BAR, true)) {
             try {
                 new CompactBar.Hooks(this).install(loader);
             } catch (Throwable failure) {
                 error("compact bar unavailable", failure);
             }
+        }
+    }
+
+    /**
+     * Avoid running the clipboard engine inside com.miui.phrase when the bar already covers
+     * unlimited history/pins/colors and clipboard groups are off (prevents redundant DexKit scans).
+     */
+    private boolean shouldRunClipFix(String pkg) {
+        if (!"com.miui.phrase".equals(pkg)) return true;
+        if (!KashiBridge.enabled(prefs) && !KashiBridge.externalBarPresent()) return true;
+        try {
+            SharedPreferences clip = getRemotePreferences(ClipFixEngine.GROUP);
+            return clip != null && clip.getBoolean("clipboard_group_filter", false);
+        } catch (Throwable t) {
+            return false;
         }
     }
 

@@ -40,7 +40,7 @@
     <string name="blur_title">Buzlu çubuklar</string>
     <string name="blur_summary">Çubuklar, arkasındaki listeyi buzlu cam gibi gösterir</string>
     <string name="open_lsposed">LSPosed\'ı aç</string>
-    <string name="open_lsposed_summary">Kapsam: Gboard, Sistem çerçevesi, Pano ve Sık kullanılanlar, Cihaz bağlantısı</string>
+    <string name="open_lsposed_summary">Kapsam: Gboard, Sistem çerçevesi, Pano ve Sık kullanılanlar, Cihaz bağlantısı, Ayarlar</string>
     <string name="about_summary">HyperOS için Gboard modülü</string>
     <string name="opacity">Arka plan saydamlığı</string>
     <string name="blur_strength">Bulanıklık gücü</string>
@@ -51,6 +51,8 @@
     <string name="s_fullscreen">Gboard\'u Xiaomi\'nin klavye alt barına bağlar (pano, klavye değiştirici). Diğer pano özellikleri buna bağlı</string>
     <string name="t_sink">Klavyeyi aşağı indir</string>
     <string name="s_sink">Gboard\'un kendi alt boşluğunu kaldırır, klavye Xiaomi klavyesi hizasına iner</string>
+    <string name="t_kashi_bar">Gelişmiş klavye barı</string>
+    <string name="s_kashi_bar">Bar tuşlarına 13 kısayol, uzun basma menüsü, klavye renginde bar ve pano, sabitleme, sınırsız geçmiş</string>
     <string name="t_compact">İnce alt bar</string>
     <string name="s_compact">Xiaomi\'nin alt barını 55dp\'den 36dp\'ye indirir, tuşlar kalır</string>
     <string name="t_glass">Cam şeffaflık</string>
@@ -70,7 +72,7 @@
     <string name="t_panel_color">Pano paneli rengini eşitle</string>
     <string name="s_panel_color">Pano panelini alttaki klavye barıyla aynı renge getirir</string>
     <string name="t_soft_glass">Yumuşak cam pano arka planı</string>
-    <string name="s_soft_glass">Pano panelini cam efektli yapar. Hareket çizgisi açıkken alt bar tuşları çift görünür; önce sistem ayarlarından hareket çizgisini gizleyin</string>
+    <string name="s_soft_glass">Pano panelini cam efektli yapar</string>
     <string name="t_pin">Pano kaydı sabitleme</string>
     <string name="s_pin">Panelde kaydı sağa kaydırınca en üste sabitlenir</string>
     <string name="t_groups">Pano grupları</string>
@@ -91,8 +93,30 @@
     <string name="s_close_suggestions">Proaktif öneriler çubuğuna kapatma düğmesi ekler</string>
     <string name="t_bt_mic">Bluetooth mikrofon</string>
     <string name="s_bt_mic">Sesle yazmada Bluetooth mikrofon kullan seçeneğini açar</string>
+    <string name="t_ai_writing">AI yazma araçları</string>
+    <string name="s_ai_writing">Pixel\'deki düzelt, yeniden yaz ve ton araçları araç çubuğunda, her dilde</string>
+    <string name="t_adv_voice">Gelişmiş sesle yazma</string>
+    <string name="s_adv_voice">Otomatik noktalama, sesle düzenleme ve uzun dikte ile Pixel sesle yazması</string>
+    <string name="t_rambler">Doğal sesli dikte (Rambler)</string>
+    <string name="s_rambler">Doğal konuşurken otomatik düzenleme ve sesle düzeltme</string>
+    <string name="t_rambler_verbatim">Birebir dikte modu</string>
+    <string name="s_rambler_verbatim">Söylenenleri yeniden düzenlemeden olduğu gibi yazar</string>
+    <string name="t_emoji_kitchen">Emoji Kitchen gezinme</string>
+    <string name="s_emoji_kitchen">Emoji Kitchen\'da genişletme düğmesi ve karışım animasyonu</string>
+    <string name="t_emoji_extras">Akıllı emoji önerileri</string>
+    <string name="s_emoji_extras">Anlamsal emoji tahminleri, duygu önerileri ve her yerde hızlı emoji çubuğu</string>
+    <string name="t_translate_unlimit">Çeviri karakter sınırını kaldır</string>
+    <string name="s_translate_unlimit">Gboard satır içi çeviri kutusundaki uzunluk sınırını kaldırır</string>
+    <string name="t_pixel_extras">Ek Pixel klavye iyileştirmeleri</string>
+    <string name="s_pixel_extras">Karışık dil ve rakam, noktalama boşluğu, üst çubuk kişiselleştirme ve dil sıralama</string>
     <string name="t_swipe_dismiss">Aşağı kaydırarak kapat</string>
     <string name="s_swipe_dismiss">Klavyenin üstündeki araç çubuğundan aşağı kaydırınca klavye kapanır</string>
     <string name="t_shift_delete">Shift + Sil ile ileri sil</string>
     <string name="s_shift_delete">Shift\'e basılı tutup Sil\'e basınca imlecin sağındaki harfi siler</string>
+    <string name="wt_req_title">Yazma araçları gereksinimleri</string>
+    <string name="wt_req_both">AI yazma araçları için Gboard Beta ve Android AICore gereklidir. Özelliği kullanmak için ikisini de kurun.</string>
+    <string name="wt_req_gboard_beta">AI yazma araçları için Gboard Beta gereklidir. Google Play\'den beta sürümüne güncelleyin.</string>
+    <string name="wt_req_aicore">AI yazma araçları için Android AICore gereklidir. Özelliği kullanmak için kurun.</string>
+    <string name="wt_download_gboard">Gboard Beta · Hemen indir</string>
+    <string name="wt_download_aicore">Android AICore · Hemen indir</string>
 </resources>

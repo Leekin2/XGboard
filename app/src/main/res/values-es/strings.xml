@@ -40,7 +40,7 @@
     <string name="blur_title">Barras esmeriladas</string>
     <string name="blur_summary">Las barras muestran la lista de detrás como vidrio esmerilado</string>
     <string name="open_lsposed">Abrir LSPosed</string>
-    <string name="open_lsposed_summary">Ámbito: Gboard, framework del sistema, portapapeles y favoritos, conexión de dispositivos</string>
+    <string name="open_lsposed_summary">Ámbito: Gboard, framework del sistema, portapapeles y favoritos, conexión de dispositivos, Ajustes</string>
     <string name="about_summary">Módulo de Gboard para HyperOS</string>
     <string name="opacity">Opacidad del fondo</string>
     <string name="blur_strength">Intensidad del desenfoque</string>
@@ -51,6 +51,8 @@
     <string name="s_fullscreen">Conecta Gboard a la barra de teclado de Xiaomi (portapapeles, selector de teclado). Las demás funciones del portapapeles dependen de esto</string>
     <string name="t_sink">Bajar el teclado</string>
     <string name="s_sink">Quita el espacio inferior propio de Gboard para alinear el teclado con el de Xiaomi</string>
+    <string name="t_kashi_bar">Barra de teclado avanzada</string>
+    <string name="s_kashi_bar">13 accesos para los botones de la barra, menú al mantener pulsado, barra y portapapeles del color del teclado, fijados, historial ilimitado</string>
     <string name="t_compact">Barra inferior delgada</string>
     <string name="s_compact">Reduce la barra inferior de Xiaomi de 55dp a 36dp y mantiene los botones</string>
     <string name="t_glass">Transparencia de cristal</string>
@@ -70,7 +72,7 @@
     <string name="t_panel_color">Igualar el color del panel</string>
     <string name="s_panel_color">Da al panel del portapapeles el mismo color que la barra de teclado</string>
     <string name="t_soft_glass">Fondo de cristal suave</string>
-    <string name="s_soft_glass">Aplica efecto de cristal al panel del portapapeles. Con la línea de gestos visible, los botones de la barra inferior se ven duplicados; oculta antes la línea de gestos en los ajustes del sistema</string>
+    <string name="s_soft_glass">Aplica efecto de cristal al panel del portapapeles</string>
     <string name="t_pin">Fijar elementos</string>
     <string name="s_pin">Desliza un elemento a la derecha para fijarlo arriba</string>
     <string name="t_groups">Grupos del portapapeles</string>
@@ -91,8 +93,30 @@
     <string name="s_close_suggestions">Añade un botón de cierre a la barra de sugerencias proactivas</string>
     <string name="t_bt_mic">Micrófono Bluetooth</string>
     <string name="s_bt_mic">Activa la opción Usar micrófono Bluetooth en el dictado por voz</string>
+    <string name="t_ai_writing">Herramientas de escritura con IA</string>
+    <string name="s_ai_writing">Corregir, reformular y cambiar el tono como en Pixel, en todos los idiomas</string>
+    <string name="t_adv_voice">Dictado por voz avanzado</string>
+    <string name="s_adv_voice">Dictado de Pixel con puntuación automática, edición por voz y dictado largo</string>
+    <string name="t_rambler">Dictado natural (Rambler)</string>
+    <string name="s_rambler">Habla con naturalidad con limpieza automática y edición por voz</string>
+    <string name="t_rambler_verbatim">Modo de dictado literal</string>
+    <string name="s_rambler_verbatim">Conserva tus palabras tal cual sin reformularlas</string>
+    <string name="t_emoji_kitchen">Explorar Emoji Kitchen</string>
+    <string name="s_emoji_kitchen">Botón de expandir y animación de mezcla en Emoji Kitchen</string>
+    <string name="t_emoji_extras">Sugerencias inteligentes de emojis</string>
+    <string name="s_emoji_extras">Predicción semántica de emojis, emociones y barra rápida en todas partes</string>
+    <string name="t_translate_unlimit">Quitar límite de traducción</string>
+    <string name="s_translate_unlimit">Elimina el límite de caracteres en el cuadro de traducción de Gboard</string>
+    <string name="t_pixel_extras">Ajustes extra del teclado Pixel</string>
+    <string name="s_pixel_extras">Idiomas y números mezclados, espacios de puntuación, barra superior y orden de idiomas</string>
     <string name="t_swipe_dismiss">Deslizar hacia abajo para cerrar</string>
     <string name="s_swipe_dismiss">Desliza hacia abajo en la barra sobre el teclado para cerrarlo</string>
     <string name="t_shift_delete">Borrar hacia delante con Shift + Borrar</string>
     <string name="s_shift_delete">Mantén Shift y pulsa Borrar para eliminar la letra a la derecha del cursor</string>
+    <string name="wt_req_title">Requisitos de herramientas de escritura</string>
+    <string name="wt_req_both">Las herramientas de escritura con IA requieren Gboard Beta y Android AICore. Instala ambos para activarlas.</string>
+    <string name="wt_req_gboard_beta">Las herramientas de escritura con IA requieren Gboard Beta. Actualiza a la versión beta en Google Play.</string>
+    <string name="wt_req_aicore">Las herramientas de escritura con IA requieren Android AICore. Instálalo para activarlas.</string>
+    <string name="wt_download_gboard">Gboard Beta · Descargar ahora</string>
+    <string name="wt_download_aicore">Android AICore · Descargar ahora</string>
 </resources>

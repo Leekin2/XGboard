@@ -7,9 +7,11 @@ package io.github.leekin2.xgboard
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -63,8 +66,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -147,6 +152,7 @@ private const val CLIP = ClipFixEngine.GROUP
 private const val XG = Prefs.GROUP
 
 private val KEYBOARD = listOf(
+    Toggle(XG, Prefs.KASHI_BAR, true, R.string.t_kashi_bar, R.string.s_kashi_bar, Icons.Rounded.Keyboard),
     Toggle(CLIP, "ime_fullscreen_unlock", true, R.string.t_fullscreen, R.string.s_fullscreen, Icons.Rounded.Keyboard),
     Toggle(CLIP, "ime_sink_layout", false, R.string.t_sink, R.string.s_sink, Icons.Rounded.KeyboardDoubleArrowDown,
         requires = "ime_fullscreen_unlock"),
@@ -180,6 +186,15 @@ private val EXTRAS = listOf(
     Toggle(XG, Prefs.HAPTICS, false, R.string.t_haptics, R.string.s_haptics, Icons.Rounded.Vibration),
     Toggle(XG, Prefs.CLOSE_SUGGESTIONS, false, R.string.t_close_suggestions, R.string.s_close_suggestions, Icons.Rounded.Close),
     Toggle(XG, Prefs.BT_MIC, false, R.string.t_bt_mic, R.string.s_bt_mic, Icons.Rounded.BluetoothAudio),
+    Toggle(XG, Prefs.AI_WRITING, true, R.string.t_ai_writing, R.string.s_ai_writing, Icons.Rounded.AutoAwesome),
+    Toggle(XG, Prefs.ADV_VOICE, true, R.string.t_adv_voice, R.string.s_adv_voice, Icons.Rounded.Mic),
+    Toggle(XG, Prefs.RAMBLER, true, R.string.t_rambler, R.string.s_rambler, Icons.Rounded.GraphicEq),
+    Toggle(XG, Prefs.RAMBLER_VERBATIM, false, R.string.t_rambler_verbatim, R.string.s_rambler_verbatim, Icons.Rounded.RecordVoiceOver,
+        requires = Prefs.RAMBLER),
+    Toggle(XG, Prefs.EMOJI_KITCHEN, true, R.string.t_emoji_kitchen, R.string.s_emoji_kitchen, Icons.Rounded.EmojiEmotions),
+    Toggle(XG, Prefs.EMOJI_EXTRAS, false, R.string.t_emoji_extras, R.string.s_emoji_extras, Icons.Rounded.AddReaction),
+    Toggle(XG, Prefs.TRANSLATE_UNLIMIT, false, R.string.t_translate_unlimit, R.string.s_translate_unlimit, Icons.Rounded.Translate),
+    Toggle(XG, Prefs.PIXEL_EXTRAS, false, R.string.t_pixel_extras, R.string.s_pixel_extras, Icons.Rounded.Tune),
     Toggle(XG, Prefs.SWIPE_DISMISS, false, R.string.t_swipe_dismiss, R.string.s_swipe_dismiss, Icons.Rounded.SwipeDown),
     Toggle(XG, Prefs.SHIFT_DELETE, false, R.string.t_shift_delete, R.string.s_shift_delete, Icons.Rounded.Backspace),
 )
@@ -202,14 +217,22 @@ private val GROUPS = listOf(
     Group(R.string.g_keyboard, KEYBOARD),
     Group(R.string.g_glass, GLASS),
     Group(R.string.g_clipboard, CLIPBOARD),
-    Group(R.string.g_hidden, EXTRAS.take(7)),
-    Group(R.string.g_gestures, EXTRAS.drop(7)),
+    Group(R.string.g_hidden, EXTRAS.dropLast(2)),
+    Group(R.string.g_gestures, EXTRAS.takeLast(2)),
 )
 
 private val ALL = KEYBOARD + GLASS + CLIPBOARD + EXTRAS
 
+/** Clipboard-engine switches the advanced keyboard bar already covers; hidden while it is on. */
+private val COVERED_BY_BAR = setOf("ime_fullscreen_unlock", "clipboard_unlimit_count", "clipboard_unlimit_time",
+    "clipboard_panel_color", "clipboard_pin_entry")
+
 /** Same switches as XApps' Settings tab: HyperOS style, theme (system/light/dark), wallpaper colours, frosted bars. */
 private data class Look(val hyper: Boolean = true, val theme: Int = 0, val monet: Boolean = true, val blur: Boolean = true)
+
+private data class WritingToolsDeps(val hasAiCore: Boolean, val hasGboardBeta: Boolean) {
+    val ready get() = hasAiCore && hasGboardBeta
+}
 
 /**
  * The LSPosed service for the whole process. XposedServiceHelper hands its binder to the first
@@ -249,6 +272,7 @@ class MainActivity : ComponentActivity() {
     private var service by mutableStateOf<XposedService?>(null)
     private var confirmReboot by mutableStateOf(false)
     private var look by mutableStateOf(Look())
+    private var wtDeps by mutableStateOf(WritingToolsDeps(true, true))
     private val values = mutableStateMapOf<String, Any>()
     private var language by mutableStateOf(AppLanguage.EN)
     private var res by mutableStateOf<Resources?>(null)
@@ -260,6 +284,7 @@ class MainActivity : ComponentActivity() {
         look = Look(ui.getBoolean("hyper_style", true), ui.getInt("look_theme", 0),
             ui.getBoolean("look_monet", true), ui.getBoolean("look_blur", true))
         useLanguage(AppLanguage.of(ui.getString("language", null)) ?: AppLanguage.forSystem())
+        wtDeps = checkWritingToolsDeps(this)
         stopObserving = ModuleService.observe { value ->
             runOnUiThread { service = value; if (value != null) load(value) }
         }
@@ -269,6 +294,11 @@ class MainActivity : ComponentActivity() {
                 if (look.hyper) MiuixScreen(tab) { tab = it } else MaterialScreen(tab) { tab = it }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        wtDeps = checkWritingToolsDeps(this)
     }
 
     override fun onDestroy() {
@@ -314,6 +344,42 @@ class MainActivity : ComponentActivity() {
     private fun id(group: String, key: String) = "$group/$key"
     private fun bool(t: Toggle) = values[id(t.group, t.key)] as? Boolean ?: t.default
     private fun children(t: Toggle) = ALL.filter { it.requires == t.key }
+    private fun barOn() = bool(KEYBOARD.first { it.key == Prefs.KASHI_BAR })
+    private fun aiWritingOn() = bool(EXTRAS.first { it.key == Prefs.AI_WRITING })
+    private fun showWtWarning() = aiWritingOn() && !wtDeps.ready
+    private fun hiddenByBar(t: Toggle) = barOn() && (t.key in COVERED_BY_BAR || t.requires in COVERED_BY_BAR)
+
+    private fun checkWritingToolsDeps(context: Context): WritingToolsDeps {
+        val pm = context.packageManager
+        val hasAiCore = runCatching {
+            pm.getPackageInfo("com.google.android.aicore", 0).applicationInfo?.enabled == true
+        }.getOrDefault(false)
+        val hasGboardBeta = runCatching {
+            pm.getPackageInfo("com.google.android.inputmethod.latin", 0).versionName
+                ?.lowercase(Locale.ROOT)?.contains("beta") == true
+        }.getOrDefault(false)
+        return WritingToolsDeps(hasAiCore, hasGboardBeta)
+    }
+
+    private fun openUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun openPlayStore(pkg: String) {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(market) }.isFailure) {
+            openUrl("https://play.google.com/store/apps/details?id=$pkg")
+        }
+    }
+
+    private fun wtWarningBody(): String = when {
+        !wtDeps.hasGboardBeta && !wtDeps.hasAiCore -> s(R.string.wt_req_both)
+        !wtDeps.hasGboardBeta -> s(R.string.wt_req_gboard_beta)
+        else -> s(R.string.wt_req_aicore)
+    }
     private fun opacity() = values[id(XG, Prefs.GLASS_OPACITY)] as? Int ?: 40
     private fun blurRadius() = values[id(XG, Prefs.GLASS_BLUR)] as? Int ?: 20
     private fun bottomPadding() = values[id(XG, Prefs.BOTTOM_PADDING)] as? Int ?: 0
@@ -371,8 +437,8 @@ class MainActivity : ComponentActivity() {
     private fun reload() = su("killall com.miui.phrase com.milink.service; killall com.google.android.inputmethod.latin",
         s(R.string.reloaded), s(R.string.not_running))
 
-    /** Soft reboot: restarts the Android runtime (zygote/system_server) only. */
-    private fun softReboot() = su("setprop ctl.restart zygote", s(R.string.soft_rebooting))
+    /** Soft reboot: restarts system_server without killing zygote so LSPosed/Zygisk modules stay active. */
+    private fun softReboot() = su("am restart || killall system_server", s(R.string.soft_rebooting))
 
     /** Opens the LSPosed manager through its parasitic launcher. */
     private fun openLsposed() = su("am start -c org.lsposed.manager.LAUNCH_MANAGER -a android.intent.action.MAIN " +
@@ -381,8 +447,11 @@ class MainActivity : ComponentActivity() {
     private val connected get() = service != null
     private fun statusTitle() = if (connected) s(R.string.status_working) else s(R.string.status_inactive)
     private fun statusLine() = s(R.string.status_version, BuildConfig.VERSION_NAME)
-    private fun statusHint() = if (connected) s(R.string.status_count, ALL.count { bool(it) }, ALL.size)
-        else s(R.string.status_enable)
+    private fun statusHint(): String {
+        if (!connected) return s(R.string.status_enable)
+        val visible = ALL.filterNot(::hiddenByBar)
+        return s(R.string.status_count, visible.count { bool(it) }, visible.size)
+    }
     private val title get() = "XGboard"
     private val subtitle get() = s(R.string.app_subtitle)
 
@@ -454,10 +523,11 @@ class MainActivity : ComponentActivity() {
                 ) {
                     item {
                         if (tab == 0) {
+                            if (showWtWarning()) XWtWarning()
                             XStatus()
                             GROUPS.forEach { g ->
                                 XGroup(s(g.title)) {
-                                    g.items.filter { it.requires == null }.forEach { XToggleTree(it) }
+                                    g.items.filter { it.requires == null && !hiddenByBar(it) }.forEach { XToggleTree(it) }
                                     if (g.items === KEYBOARD) XSlider(Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
                                         bottomPadding(), 0..48, connected) { setInt(Prefs.BOTTOM_PADDING, it, false) }
                                 }
@@ -540,6 +610,33 @@ class MainActivity : ComponentActivity() {
     }
 
     /** KernelSU-style status card: green working, red inactive. Opens LSPosed. */
+    @Composable
+    private fun XWtWarning() {
+        val colors = MiuixTheme.colorScheme
+        val dark = colors.surface.luminance() < 0.5f
+        val (container, content) = if (dark) Color(0xFF4A3500) to Color(0xFFFFE08C) else Color(0xFFFFEFC7) to Color(0xFF5D3F00)
+        Card(Modifier.padding(horizontal = 12.dp).padding(top = 12.dp), colors = CardDefaults.defaultColors(container, content)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    XIcon(Icons.Rounded.WarningAmber, null, Modifier.size(28.dp), tint = content)
+                    Spacer(Modifier.width(12.dp))
+                    XText(s(R.string.wt_req_title), color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
+                XText(wtWarningBody(), color = content.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                Spacer(Modifier.height(14.dp))
+                if (!wtDeps.hasGboardBeta) {
+                    TextButton(s(R.string.wt_download_gboard), { openPlayStore("com.google.android.inputmethod.latin") },
+                        Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+                if (!wtDeps.hasGboardBeta && !wtDeps.hasAiCore) Spacer(Modifier.height(8.dp))
+                if (!wtDeps.hasAiCore) {
+                    TextButton(s(R.string.wt_download_aicore), { openUrl("https://www.apkmirror.com/apk/google-inc/google-ai-services/") },
+                        Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
+    }
+
     @Composable
     private fun XStatus() {
         val colors = MiuixTheme.colorScheme
@@ -654,21 +751,26 @@ class MainActivity : ComponentActivity() {
                         .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                         Spacer(Modifier.height(12.dp))
                         if (tab == 0) {
+                            if (showWtWarning()) {
+                                MWtWarning()
+                                Spacer(Modifier.height(12.dp))
+                            }
                             MStatus()
                             GROUPS.forEach { g ->
+                                val visible = g.items.filterNot(::hiddenByBar)
                                 val glass = g.items === GLASS
                                 val keyboard = g.items === KEYBOARD
-                                val count = g.items.size + if (glass) 2 else if (keyboard) 1 else 0
+                                val count = visible.size + if (glass) 2 else if (keyboard) 1 else 0
                                 MGroup(s(g.title)) {
-                                    g.items.forEachIndexed { i, t ->
+                                    visible.forEachIndexed { i, t ->
                                         MToggle(i, count, t.icon, s(t.title), s(t.summary), bool(t), connected && parentOn(t)) { set(t, it) }
                                     }
-                                    if (keyboard) MSlider(g.items.size, count, Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
+                                    if (keyboard) MSlider(visible.size, count, Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
                                         bottomPadding(), 0..48, connected) { setInt(Prefs.BOTTOM_PADDING, it, false) }
                                     if (glass) {
                                         val on = bool(GLASS[0]) && connected
-                                        MSlider(g.items.size, count, Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, on) { setInt(Prefs.GLASS_OPACITY, it, false) }
-                                        MSlider(g.items.size + 1, count, Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, on) { setInt(Prefs.GLASS_BLUR, it, true) }
+                                        MSlider(visible.size, count, Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, on) { setInt(Prefs.GLASS_OPACITY, it, false) }
+                                        MSlider(visible.size + 1, count, Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, on) { setInt(Prefs.GLASS_BLUR, it, true) }
                                     }
                                 }
                             }
@@ -728,6 +830,35 @@ class MainActivity : ComponentActivity() {
                             Spacer(Modifier.width(8.dp))
                             MText(label, style = MaterialTheme.typography.labelLarge)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun MWtWarning() {
+        val scheme = MaterialTheme.colorScheme
+        val dark = scheme.surface.luminance() < 0.5f
+        val (container, content) = if (dark) Color(0xFF4A3500) to Color(0xFFFFE08C) else Color(0xFFFFEFC7) to Color(0xFF5D3F00)
+        Surface(Modifier.fillMaxWidth(), color = container, contentColor = content, shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MIcon(Icons.Rounded.WarningAmber, null, Modifier.size(28.dp))
+                    Spacer(Modifier.width(12.dp))
+                    MText(s(R.string.wt_req_title), style = MaterialTheme.typography.titleMedium)
+                }
+                MText(wtWarningBody(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp).alpha(0.85f))
+                Spacer(Modifier.height(14.dp))
+                if (!wtDeps.hasGboardBeta) {
+                    Button(onClick = { openPlayStore("com.google.android.inputmethod.latin") }, modifier = Modifier.fillMaxWidth()) {
+                        MText(s(R.string.wt_download_gboard))
+                    }
+                }
+                if (!wtDeps.hasGboardBeta && !wtDeps.hasAiCore) Spacer(Modifier.height(8.dp))
+                if (!wtDeps.hasAiCore) {
+                    Button(onClick = { openUrl("https://www.apkmirror.com/apk/google-inc/google-ai-services/") }, modifier = Modifier.fillMaxWidth()) {
+                        MText(s(R.string.wt_download_aicore))
                     }
                 }
             }
@@ -832,8 +963,13 @@ class MainActivity : ComponentActivity() {
             val controller = remember(mode) { ThemeController(mode) }
             MiuixTheme(controller = controller, content = content)
         } else {
+            val scheme = if (look.monet) {
+                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (dark) darkColorScheme() else lightColorScheme()
+            }
             MaterialExpressiveTheme(
-                colorScheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context),
+                colorScheme = scheme,
                 motionScheme = MotionScheme.expressive(), content = content)
         }
     }

@@ -35,7 +35,7 @@ final class GlassSetup {
                 if (!state.getBoolean(FILES, false)) {
                     install(context, de, ThemeData.DARK_FILE, ThemeData.DARK);
                     install(context, de, ThemeData.LIGHT_FILE, ThemeData.LIGHT);
-                    state.edit().putBoolean(FILES, true).commit();
+                    state.edit().putBoolean(FILES, true).apply();
                 }
             }
             SharedPreferences gboard = de.getSharedPreferences(context.getPackageName() + "_preferences", Context.MODE_PRIVATE);
@@ -43,7 +43,7 @@ final class GlassSetup {
             int saved = state.getInt(REQUEST, 0);
             // XGboard's data was cleared: its counter restarted, so follow it down without acting.
             if (request >= 0 && request < saved) {
-                state.edit().putInt(REQUEST, request).commit();
+                state.edit().putInt(REQUEST, request).apply();
                 saved = request;
             }
             boolean asked = request > saved;
@@ -54,13 +54,14 @@ final class GlassSetup {
             String want = night ? DARK : LIGHT;
             String current = gboard.getString(THEME, null);
             boolean ours = DARK.equals(current) || LIGHT.equals(current);
-            if ((first || asked || ours) && !want.equals(current)) {
+            boolean unset = current == null || current.isEmpty();
+            if ((first || asked || ours || unset) && !want.equals(current)) {
                 SharedPreferences.Editor editor = gboard.edit().putString(THEME, want);
                 // Key borders belong to the glass look, but a user who turned them off keeps that.
-                if (first || asked) editor.putBoolean("enable_key_border", true);
+                if (first || asked || unset) editor.putBoolean("enable_key_border", true);
                 editor.commit();
             }
-            if (asked) state.edit().putInt(REQUEST, request).commit();
+            if (asked) state.edit().putInt(REQUEST, request).apply();
         } catch (Throwable ignored) {
             android.util.Log.w(XGboardModule.TAG, "theme check failed", ignored);
             // Never break the keyboard over theme setup.

@@ -40,7 +40,7 @@
     <string name="blur_title">Frosted bars</string>
     <string name="blur_summary">Bars show the list behind them like frosted glass</string>
     <string name="open_lsposed">Open LSPosed</string>
-    <string name="open_lsposed_summary">Scope: Gboard, System framework, Clipboard and favorites, Device connection</string>
+    <string name="open_lsposed_summary">Scope: Gboard, System framework, Clipboard and favorites, Device connection, Settings</string>
     <string name="about_summary">Gboard module for HyperOS</string>
     <string name="opacity">Background opacity</string>
     <string name="blur_strength">Blur strength</string>
@@ -51,6 +51,8 @@
     <string name="s_fullscreen">Links Gboard to Xiaomi\'s keyboard bar (clipboard, keyboard switcher). Other clipboard features depend on it</string>
     <string name="t_sink">Lower the keyboard</string>
     <string name="s_sink">Removes Gboard\'s own bottom space so the keyboard sits level with the Xiaomi keyboard</string>
+    <string name="t_kashi_bar">Advanced keyboard bar</string>
+    <string name="s_kashi_bar">13 shortcuts for the bar buttons, long-press menu, keyboard-coloured bar and clipboard, pins, unlimited history</string>
     <string name="t_compact">Slim bottom bar</string>
     <string name="s_compact">Shrinks Xiaomi\'s bottom bar from 55dp to 36dp, keeps the buttons</string>
     <string name="t_glass">Glass transparency</string>
@@ -70,7 +72,7 @@
     <string name="t_panel_color">Match clipboard panel color</string>
     <string name="s_panel_color">Gives the clipboard panel the same color as the keyboard bar below</string>
     <string name="t_soft_glass">Soft glass clipboard background</string>
-    <string name="s_soft_glass">Gives the clipboard panel a glass effect. With the gesture line visible the bottom bar buttons appear doubled; hide the gesture line in system settings first</string>
+    <string name="s_soft_glass">Gives the clipboard panel a glass effect</string>
     <string name="t_pin">Pin clipboard items</string>
     <string name="s_pin">Swipe an item right in the panel to pin it to the top</string>
     <string name="t_groups">Clipboard groups</string>
@@ -91,8 +93,30 @@
     <string name="s_close_suggestions">Adds a close button to the proactive suggestions bar</string>
     <string name="t_bt_mic">Bluetooth microphone</string>
     <string name="s_bt_mic">Enables the Use Bluetooth microphone option in voice typing</string>
+    <string name="t_ai_writing">AI writing tools</string>
+    <string name="s_ai_writing">Pixel\'s proofread, rephrase and tone tools in the toolbar, for every language</string>
+    <string name="t_adv_voice">Advanced voice typing</string>
+    <string name="s_adv_voice">Pixel\'s voice typing with automatic punctuation, voice editing and long dictation</string>
+    <string name="t_rambler">Natural voice dictation (Rambler)</string>
+    <string name="s_rambler">Speak naturally with automatic cleanup and voice editing</string>
+    <string name="t_rambler_verbatim">Verbatim dictation mode</string>
+    <string name="s_rambler_verbatim">Keeps spoken words as-is without automatic rephrasing</string>
+    <string name="t_emoji_kitchen">Emoji Kitchen browse</string>
+    <string name="s_emoji_kitchen">Expand button and mix animation in Emoji Kitchen</string>
+    <string name="t_emoji_extras">Smart emoji suggestions</string>
+    <string name="s_emoji_extras">Semantic emoji predictions, emotion suggestions and fast-access bar everywhere</string>
+    <string name="t_translate_unlimit">Remove translate text limit</string>
+    <string name="s_translate_unlimit">Removes the character cap in Gboard\'s inline Translate box</string>
+    <string name="t_pixel_extras">Extra Pixel keyboard tweaks</string>
+    <string name="s_pixel_extras">Mixed language &amp; digits, punctuation spacing, top bar customization and language order</string>
     <string name="t_swipe_dismiss">Swipe down to close</string>
     <string name="s_swipe_dismiss">Swipe down on the toolbar above the keyboard to close it</string>
     <string name="t_shift_delete">Forward delete with Shift + Delete</string>
     <string name="s_shift_delete">Hold Shift and press Delete to remove the letter right of the cursor</string>
+    <string name="wt_req_title">Writing tools requirements</string>
+    <string name="wt_req_both">AI writing tools require Gboard Beta and Android AICore. Install both to enable this feature.</string>
+    <string name="wt_req_gboard_beta">AI writing tools require Gboard Beta. Update to the beta version on Google Play.</string>
+    <string name="wt_req_aicore">AI writing tools require Android AICore. Install it to enable this feature.</string>
+    <string name="wt_download_gboard">Gboard Beta · Download now</string>
+    <string name="wt_download_aicore">Android AICore · Download now</string>
 </resources>

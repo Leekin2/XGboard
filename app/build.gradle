@@ -11,8 +11,8 @@ android {
         applicationId 'io.github.leekin2.xgboard'
         minSdk 33
         targetSdk 36
-        versionCode 10
-        versionName '1.0'
+        versionCode 11
+        versionName '1.1'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
@@ -25,7 +25,7 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildFeatures { compose true; buildConfig true }
-    // libdexkit.so must exist on disk: the clipboard engine loads it from nativeLibraryDir.
+    // Keep native libs uncompressed and 16KB-aligned in the APK (loaded directly via dlopen).
     packaging { jniLibs { useLegacyPackaging false } }
     lint { abortOnError false; checkReleaseBuilds false }
 }
@@ -34,6 +34,7 @@ dependencies {
     compileOnly 'io.github.libxposed:api:102.0.0'
     implementation 'io.github.libxposed:service:101.0.0'
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+    implementation 'org.luckypray:dexkit:2.3.1'
     implementation platform('androidx.compose:compose-bom:2026.09.00')
     implementation 'androidx.activity:activity-compose:1.12.3'
     implementation 'androidx.compose.ui:ui'

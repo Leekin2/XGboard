@@ -40,7 +40,7 @@
     <string name="blur_title">Матовые панели</string>
     <string name="blur_summary">Панели показывают список за ними как матовое стекло</string>
     <string name="open_lsposed">Открыть LSPosed</string>
-    <string name="open_lsposed_summary">Область: Gboard, системный фреймворк, буфер обмена и избранное, связь с устройствами</string>
+    <string name="open_lsposed_summary">Область: Gboard, системный фреймворк, буфер обмена и избранное, связь с устройствами, Настройки</string>
     <string name="about_summary">Модуль Gboard для HyperOS</string>
     <string name="opacity">Прозрачность фона</string>
     <string name="blur_strength">Сила размытия</string>
@@ -51,6 +51,8 @@
     <string name="s_fullscreen">Связывает Gboard с нижней панелью клавиатуры Xiaomi (буфер обмена, переключатель клавиатур). От этого зависят остальные функции буфера</string>
     <string name="t_sink">Опустить клавиатуру</string>
     <string name="s_sink">Убирает собственный нижний отступ Gboard, клавиатура опускается до уровня клавиатуры Xiaomi</string>
+    <string name="t_kashi_bar">Расширенная панель клавиатуры</string>
+    <string name="s_kashi_bar">13 действий для кнопок панели, меню по долгому нажатию, панель и буфер в цвет клавиатуры, закрепление, история без ограничений</string>
     <string name="t_compact">Тонкая нижняя панель</string>
     <string name="s_compact">Уменьшает нижнюю панель Xiaomi с 55dp до 36dp, кнопки остаются</string>
     <string name="t_glass">Стеклянная прозрачность</string>
@@ -70,7 +72,7 @@
     <string name="t_panel_color">Цвет панели буфера как у нижней панели</string>
     <string name="s_panel_color">Окрашивает панель буфера в цвет нижней панели клавиатуры</string>
     <string name="t_soft_glass">Мягкий стеклянный фон буфера</string>
-    <string name="s_soft_glass">Добавляет панели буфера эффект стекла. При видимой полоске жестов кнопки нижней панели двоятся; сначала скройте полоску в настройках системы</string>
+    <string name="s_soft_glass">Добавляет панели буфера эффект стекла</string>
     <string name="t_pin">Закрепление записей</string>
     <string name="s_pin">Смахните запись вправо, чтобы закрепить её вверху</string>
     <string name="t_groups">Группы буфера</string>
@@ -91,8 +93,30 @@
     <string name="s_close_suggestions">Добавляет кнопку закрытия на панель проактивных подсказок</string>
     <string name="t_bt_mic">Bluetooth-микрофон</string>
     <string name="s_bt_mic">Включает параметр «Использовать Bluetooth-микрофон» при голосовом вводе</string>
+    <string name="t_ai_writing">ИИ-инструменты для текста</string>
+    <string name="s_ai_writing">Проверка, перефразирование и смена тона как на Pixel, на всех языках</string>
+    <string name="t_adv_voice">Расширенный голосовой ввод</string>
+    <string name="s_adv_voice">Голосовой ввод Pixel с автопунктуацией, правкой голосом и длинной диктовкой</string>
+    <string name="t_rambler">Естественная диктовка (Rambler)</string>
+    <string name="s_rambler">Автоматическая очистка речи и правка голосом</string>
+    <string name="t_rambler_verbatim">Дословный режим диктовки</string>
+    <string name="s_rambler_verbatim">Записывает сказанное дословно без перефразирования</string>
+    <string name="t_emoji_kitchen">Просмотр Emoji Kitchen</string>
+    <string name="s_emoji_kitchen">Кнопка раскрытия и анимация смешивания в Emoji Kitchen</string>
+    <string name="t_emoji_extras">Умные подсказки эмодзи</string>
+    <string name="s_emoji_extras">Семантический подбор эмодзи, эмоции и быстрая панель везде</string>
+    <string name="t_translate_unlimit">Снять лимит длины перевода</string>
+    <string name="s_translate_unlimit">Убирает ограничение символов в поле перевода Gboard</string>
+    <string name="t_pixel_extras">Доп. настройки клавиатуры Pixel</string>
+    <string name="s_pixel_extras">Смешанный ввод с цифрами, пробелы у знаков, настройка верхней панели и порядок языков</string>
     <string name="t_swipe_dismiss">Закрытие свайпом вниз</string>
     <string name="s_swipe_dismiss">Смахните вниз по панели над клавиатурой, чтобы закрыть её</string>
     <string name="t_shift_delete">Удаление вперёд: Shift + Delete</string>
     <string name="s_shift_delete">Удерживая Shift, нажмите Delete, чтобы удалить символ справа от курсора</string>
+    <string name="wt_req_title">Требования для ИИ-инструментов</string>
+    <string name="wt_req_both">Для ИИ-инструментов нужны Gboard Beta и Android AICore. Установите оба компонента.</string>
+    <string name="wt_req_gboard_beta">Для ИИ-инструментов требуется Gboard Beta. Обновитесь до бета-версии в Google Play.</string>
+    <string name="wt_req_aicore">Для ИИ-инструментов требуется Android AICore. Установите его для работы функции.</string>
+    <string name="wt_download_gboard">Gboard Beta · Скачать сейчас</string>
+    <string name="wt_download_aicore">Android AICore · Скачать сейчас</string>
 </resources>

@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.0 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.0)**
+**[Download v1.1 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.1)**
 
 ---
 
@@ -19,6 +19,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Bottom Bar
 - **Compact bottom bar:** Shrinks Xiaomi's bottom bar from `55 dp` to `36 dp` while keeping both buttons.
 - **Frosted glass bar:** Uses the same glass effect as the keyboard.
+- **Enhanced shortcuts:** Arc menu, persistent Emoji shortcut, and Gboard language switch support.
 - **Cursor bar:** Positioned higher so it does not touch the gesture indicator.
 
 ### Clipboard
@@ -29,7 +30,10 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Clipboard groups:** Links, texts, etc. — double-tap the Clipboard tab to switch.
 
 ### Hidden Gboard Features
-- Grammar check, inline completion (Smart Compose), key shape selection, spacebar long-press cursor touchpad, vibration strength adjustment, toggle to hide suggestions, Bluetooth microphone option.
+- **AI Writing Tools:** Proofread, rephrase, and tone adjustments across all languages.
+- **Advanced & Natural Voice Typing:** Auto-punctuation, long dictation, on-device Turkish voice typing, instant dictation module install, and verbatim typing option.
+- **Emoji Kitchen & Extra Emoji Features:** Emoji Kitchen browse/mix, smart emoji suggestions, and fast-access bar.
+- Grammar check, inline completion (Smart Compose), key shape selection, spacebar long-press cursor touchpad, vibration strength adjustment, toggle to hide suggestions, Bluetooth microphone option, unlimited translation length, top-bar personalization, and language order menu.
 - Swipe down to dismiss the keyboard.
 - `Shift + Backspace` deletes forward.
 
@@ -52,6 +56,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Alt bar
 - **İnce alt bar:** Xiaomi'nin alt barı `55 dp`'den `36 dp`'ye iner, iki düğme de kalır.
 - **Buzlu cam bar:** Bar da klavyeyle aynı camı kullanır.
+- **Gelişmiş kısayollar:** Yay menü, kalıcı Emoji kısayolu ve Gboard dil değiştirme desteği.
 - **İmleç çubuğu:** Daha yukarıda, hareket çizgisine değmez.
 
 ### Pano
@@ -62,7 +67,10 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Pano grupları:** Bağlantılar, metinler, … — değiştirmek için Pano sekmesine çift dokunun.
 
 ### Gizli Gboard özellikleri
-- Dilbilgisi denetimi, satır içi tamamlama (Smart Compose), tuş şekli seçimi, boşluğa uzun basınca imleç dokunmatik alanı, titreşim gücü ayarı, önerileri kapatma düğmesi, Bluetooth mikrofon seçeneği.
+- **Yapay Zekâ Yazma Araçları:** Gözden geçir, yeniden yaz ve ton değiştirme (tüm dillerde).
+- **Gelişmiş ve Doğal Sesle Yazma:** Otomatik noktalama, uzun dikte, cihaz üstü Türkçe sesle yazma, dikte modülünü anında indirme ve birebir yazma seçeneği.
+- **Emoji Kitchen ve Ek Emoji Özellikleri:** Emoji Kitchen tarama/karıştırma, akıllı emoji önerileri ve hızlı erişim çubuğu.
+- Dilbilgisi denetimi, satır içi tamamlama (Smart Compose), tuş şekli seçimi, boşluğa uzun basınca imleç dokunmatik alanı, titreşim gücü ayarı, önerileri kapatma düğmesi, Bluetooth mikrofon seçeneği, çeviri karakter sınırını kaldırma, üst çubuk kişiselleştirme ve dil sıralama menüsü.
 - Klavyeyi aşağı kaydırarak kapatma.
 - `Shift + Sil` ileriye doğru siler.
 
