@@ -1,10 +1,13 @@
 package io.github.leekin2.xgboard;
 
+import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.inputmethodservice.InputMethodService;
 import android.util.Log;
 import android.view.Window;
 import dev.jason.gboardpatches.extension.flagsettings.GboardFlagRuntimeContext;
+import io.github.leekin2.xgboard.xiaomi.XiaomiClipboardEngine;
+import io.github.leekin2.xgboard.xiaomi.XiaomiHyperMaterial;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
@@ -12,69 +15,103 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 
 /**
- * LSPosed entry. Two parts:
- * - HyperClipFix's engine (clipboard access, full-screen keyboard bar, sink layout, unlimited
- *   clipboard, panel colour/material, pin, groups) running as a child module, and
- * - Gboard glass: the MiGlass Frosted Glass runtime, hooked only on public InputMethodService
- *   lifecycle methods, plus the slim HyperOS bottom bar.
- * Any failure leaves the app stock.
+ * LSPosed entry. Coordinates:
+ * - Pure-Java HyperOS bar & clipboard engine (io.github.leekin2.xgboard.xiaomi),
+ * - Single-owner keyboard glass (XiaomiHyperMaterial with lazy glass.dex fallback),
+ * - Gboard extras (hidden flags, voice/dictation, gestures), and
+ * - Optional secondary clipboard group engine only when explicitly needed.
+ * Any failure leaves the target app stock.
  */
 public final class XGboardModule extends XposedModule {
     static final String TAG = "XGboard";
     static final String GBOARD = "com.google.android.inputmethod.latin";
     static final String GBOARD_SERVICE = "com.android.inputmethod.latin.LatinIME";
-    private ClipFixEngine engine;
-    private SharedPreferences prefs;
+    private static final String PHRASE = "com.miui.phrase";
+    private static final String MILINK = "com.milink.service";
+    private static final String SETTINGS = "com.android.settings";
+    private static final String ANDROID_PKG = "android";
+
+    private volatile boolean systemServer;
+    private volatile String processName;
+    private volatile XposedModuleInterface.ModuleLoadedParam loadedParam;
+    private volatile ClipFixEngine engine;
+    private volatile boolean clipFixLoadFailed;
+    private volatile SharedPreferences prefs;
+    private volatile boolean prefsErrorLogged;
+    private volatile GboardExtras extras;
 
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
-        try {
-            prefs = getRemotePreferences(Prefs.GROUP);
-            GlassPrefs.remote = prefs;
-        } catch (Throwable failure) {
-            error("settings unavailable; defaults used", failure);
+        loadedParam = param;
+        systemServer = param.isSystemServer();
+        processName = param.getProcessName();
+        if (systemServer) {
+            // Remote preferences and ClipFixEngine are never used in system_server.
+            return;
         }
-        try {
-            engine = ClipFixEngine.load(this);
-            engine.onModuleLoaded(param);
-            EngineLocale.install(this, ClipFixEngine.class.getClassLoader());
-        } catch (Throwable failure) {
-            engine = null;
-            error("clipboard engine unavailable", failure);
-        }
+        ensurePrefs();
     }
 
     @Override
     public void onSystemServerStarting(XposedModuleInterface.SystemServerStartingParam param) {
-        ClipFixEngine e = engine;
-        if (e != null) try { e.onSystemServerStarting(param); } catch (Throwable f) { error("engine system_server", f); }
+        try {
+            XiaomiClipboardEngine.installSystemServer(this, param.getClassLoader());
+        } catch (Throwable f) {
+            error("bar engine system_server", f);
+        }
     }
 
     @Override
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
-        ClipFixEngine e = engine;
-        if (e != null && shouldRunClipFix(param.getPackageName())) {
-            try { e.onPackageLoaded(param); } catch (Throwable f) { error("engine " + param.getPackageName(), f); }
+        if (systemServer || !param.isFirstPackage()) return;
+        String pkg = param.getPackageName();
+        if (!shouldRunClipFix(pkg)) return;
+        ClipFixEngine e = ensureClipFixEngine();
+        if (e != null) {
+            try {
+                e.onPackageLoaded(param);
+            } catch (Throwable f) {
+                error("engine " + pkg, f);
+            }
+            if (GBOARD.equals(pkg) && isGboardMainProcess() && isClipboardGroupFilterEnabled()) {
+                try {
+                    EngineLocale.install(this, ClipFixEngine.class.getClassLoader());
+                } catch (Throwable f) {
+                    error("locale hooks unavailable", f);
+                }
+            }
         }
     }
 
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        if (systemServer || !param.isFirstPackage()) return;
+        SharedPreferences currentPrefs = ensurePrefs();
+        String pkg = param.getPackageName();
         ClipFixEngine e = engine;
-        if (e != null && shouldRunClipFix(param.getPackageName())) {
-            try { e.onPackageReady(param); } catch (Throwable f) { error("engine ready " + param.getPackageName(), f); }
-        }
-        if (param.isFirstPackage() && KashiBridge.enabled(prefs)) {
+        if (e != null && shouldRunClipFix(pkg)) {
             try {
-                if ("com.miui.phrase".equals(param.getPackageName())) KashiBridge.installPhrase(this, param.getClassLoader());
-                else if ("com.android.settings".equals(param.getPackageName())) KashiBridge.installSettings(this, param.getClassLoader());
-            } catch (Throwable failure) {
-                error("kashi bar " + param.getPackageName(), failure);
+                e.onPackageReady(param);
+            } catch (Throwable f) {
+                error("engine ready " + pkg, f);
             }
         }
-        if (!GBOARD.equals(param.getPackageName()) || !param.isFirstPackage()) return;
+        if (KashiBridge.enabled(currentPrefs)) {
+            try {
+                if (PHRASE.equals(pkg)) {
+                    KashiBridge.installPhrase(this, param.getClassLoader());
+                } else if (SETTINGS.equals(pkg)) {
+                    KashiBridge.installSettings(this, param.getClassLoader());
+                } else if (MILINK.equals(pkg)) {
+                    XiaomiClipboardEngine.installMilink(this, param.getClassLoader());
+                }
+            } catch (Throwable failure) {
+                error("bar engine " + pkg, failure);
+            }
+        }
+        if (!GBOARD.equals(pkg)) return;
         // Skip Gboard side processes (e.g. :train): keyboard UI, flags and dictation live in the main process.
-        if (!GBOARD.equals(android.app.Application.getProcessName())) return;
+        if (!isGboardMainProcess()) return;
         ClassLoader loader = param.getClassLoader();
         try {
             installGlass(loader);
@@ -82,34 +119,85 @@ public final class XGboardModule extends XposedModule {
         } catch (Throwable failure) {
             error("glass unavailable", failure);
         }
+        if (KashiBridge.enabled(currentPrefs)) {
+            try {
+                KashiBridge.installKeyboard(
+                        this,
+                        flag(Prefs.COMPACT_BAR, true),
+                        flag(Prefs.GLASS, true),
+                        flag(Prefs.GLASS_THEME, true),
+                        flag(Prefs.BAR_GLASS, true));
+            } catch (Throwable failure) {
+                error("bar engine unavailable", failure);
+            }
+        }
+        // Always install CompactBar hooks in the Gboard main process so live preference toggles
+        // and nav-padding / insets stability guards remain active regardless of startup flags.
         try {
-            new GboardExtras(this, prefs).install(loader, param.getApplicationInfo());
+            new CompactBar.Hooks(this, flag(Prefs.COMPACT_BAR, true)).install(loader);
+        } catch (Throwable failure) {
+            error("compact bar unavailable", failure);
+        }
+        // Install GboardExtras last so cold DexKit scans never delay bar or glass hooks.
+        try {
+            GboardExtras ex = new GboardExtras(this, currentPrefs);
+            extras = ex;
+            ex.install(loader, param.getApplicationInfo());
         } catch (Throwable failure) {
             error("extras unavailable", failure);
         }
-        if (KashiBridge.enabled(prefs)) {
-            try {
-                KashiBridge.installKeyboard(this, flag(Prefs.COMPACT_BAR, true));
-            } catch (Throwable failure) {
-                error("kashi bar unavailable", failure);
+    }
+
+    private SharedPreferences ensurePrefs() {
+        if (systemServer) return null;
+        SharedPreferences p = prefs;
+        if (p != null) {
+            if (!GlassPrefs.isAttached()) GlassPrefs.attach(p);
+            return p;
+        }
+        try {
+            p = getRemotePreferences(Prefs.GROUP);
+            if (p != null) {
+                prefs = p;
+                GlassPrefs.attach(p);
+            }
+        } catch (Throwable failure) {
+            if (!prefsErrorLogged) {
+                prefsErrorLogged = true;
+                error("settings unavailable; defaults used", failure);
             }
         }
-        if (flag(Prefs.COMPACT_BAR, true)) {
+        return p;
+    }
+
+    private ClipFixEngine ensureClipFixEngine() {
+        ClipFixEngine e = engine;
+        if (e != null || clipFixLoadFailed) return e;
+        synchronized (this) {
+            e = engine;
+            if (e != null || clipFixLoadFailed) return e;
             try {
-                new CompactBar.Hooks(this).install(loader);
+                e = ClipFixEngine.load(this);
+                XposedModuleInterface.ModuleLoadedParam lp = loadedParam;
+                if (lp != null) e.onModuleLoaded(lp);
+                engine = e;
             } catch (Throwable failure) {
-                error("compact bar unavailable", failure);
+                clipFixLoadFailed = true;
+                error("clipboard engine unavailable", failure);
             }
+            return engine;
         }
     }
 
-    /**
-     * Avoid running the clipboard engine inside com.miui.phrase when the bar already covers
-     * unlimited history/pins/colors and clipboard groups are off (prevents redundant DexKit scans).
-     */
-    private boolean shouldRunClipFix(String pkg) {
-        if (!"com.miui.phrase".equals(pkg)) return true;
-        if (!KashiBridge.enabled(prefs) && !KashiBridge.externalBarPresent()) return true;
+    private boolean isGboardMainProcess() {
+        String proc = processName;
+        if (proc == null || proc.isEmpty()) {
+            try { proc = android.app.Application.getProcessName(); } catch (Throwable ignored) { }
+        }
+        return GBOARD.equals(proc);
+    }
+
+    private boolean isClipboardGroupFilterEnabled() {
         try {
             SharedPreferences clip = getRemotePreferences(ClipFixEngine.GROUP);
             return clip != null && clip.getBoolean("clipboard_group_filter", false);
@@ -118,43 +206,127 @@ public final class XGboardModule extends XposedModule {
         }
     }
 
+    /**
+     * Strict process/package gate for the secondary clipboard engine:
+     * - Never runs in system_server (android), com.android.settings, or Gboard side processes.
+     * - While the built-in bar engine is enabled, never runs in com.miui.phrase or com.milink.service,
+     *   and runs in the Gboard main process only when clipboard_group_filter is enabled.
+     */
+    private boolean shouldRunClipFix(String pkg) {
+        if (systemServer || pkg == null || ANDROID_PKG.equals(pkg) || SETTINGS.equals(pkg)) {
+            return false;
+        }
+        boolean barOn = KashiBridge.enabled(ensurePrefs());
+        if (PHRASE.equals(pkg) || MILINK.equals(pkg)) {
+            return !barOn;
+        }
+        if (GBOARD.equals(pkg)) {
+            if (!isGboardMainProcess()) return false;
+            return !barOn || isClipboardGroupFilterEnabled();
+        }
+        return false;
+    }
+
     private boolean flag(String key, boolean def) {
-        SharedPreferences p = prefs;
+        SharedPreferences p = ensurePrefs();
         try { return p == null ? def : p.getBoolean(key, def); } catch (Throwable t) { return def; }
     }
 
+    private static Window windowOf(InputMethodService ime) {
+        if (ime == null) return null;
+        try {
+            Dialog dlg = ime.getWindow();
+            return dlg != null ? dlg.getWindow() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private void installGlass(ClassLoader loader) throws Exception {
-        GlassRuntime glass = GlassRuntime.load(getModuleApplicationInfo().sourceDir);
+        GlassRuntime glass = GlassRuntime.load(this);
         Class<?> service = Class.forName(GBOARD_SERVICE, false, loader);
         Method configure = service.getMethod("onConfigureWindow", Window.class, boolean.class, boolean.class);
         Method shown = service.getMethod("onWindowShown");
         Method hidden = service.getMethod("onWindowHidden");
-        boolean theme = flag(Prefs.GLASS_THEME, true);
+
         hook(configure, chain -> {
             Object result = chain.proceed();
-            if (chain.getThisObject() instanceof InputMethodService ime) {
-                prepare(ime, theme);
-                glass.afterConfigureWindow((Window) chain.getArg(0), (Boolean) chain.getArg(1), (Boolean) chain.getArg(2));
+            Object self = chain.getThisObject();
+            if (service.isInstance(self) && self instanceof InputMethodService ime) {
+                prepare(ime);
+                GboardExtras ex = extras;
+                if (ex != null) ex.attachIme(ime);
+                Window win = (Window) chain.getArg(0);
+                boolean isFullscreen = Boolean.TRUE.equals(chain.getArg(1));
+                boolean isCandidatesOnly = Boolean.TRUE.equals(chain.getArg(2));
+                boolean excluded = isFullscreen || isCandidatesOnly;
+                Runnable fallback = () -> {
+                    try { glass.afterConfigureWindow(win, isFullscreen, isCandidatesOnly); }
+                    catch (Throwable ignored) { }
+                };
+                boolean handled = XiaomiHyperMaterial.onConfigureWindow(ime, win, excluded, fallback);
+                if (handled) {
+                    if (win != null && glass.isActiveFor(win)) {
+                        glass.disable(win);
+                    }
+                } else {
+                    glass.afterConfigureWindow(win, isFullscreen, isCandidatesOnly);
+                }
             }
             return result;
         });
+
         hook(shown, chain -> {
-            if (chain.getThisObject() instanceof InputMethodService ime) {
-                prepare(ime, theme);
-                glass.onWindowShown(ime);
+            Object self = chain.getThisObject();
+            if (service.isInstance(self) && self instanceof InputMethodService ime) {
+                prepare(ime);
             }
-            return chain.proceed();
+            Object result = chain.proceed();
+            if (service.isInstance(self) && self instanceof InputMethodService ime) {
+                GboardExtras ex = extras;
+                if (ex != null) ex.onWindowShown(ime);
+                Window win = windowOf(ime);
+                if (win != null) {
+                    Runnable fallback = () -> {
+                        try { glass.onWindowShown(ime); } catch (Throwable ignored) { }
+                    };
+                    boolean handled = XiaomiHyperMaterial.onWindowShown(ime, win, fallback);
+                    if (handled) {
+                        if (glass.isActiveFor(win)) {
+                            glass.disable(win);
+                        }
+                    } else {
+                        glass.onWindowShown(ime);
+                    }
+                }
+            }
+            return result;
         });
+
         hook(hidden, chain -> {
             Object result = chain.proceed();
-            glass.onWindowHidden(chain.getThisObject());
+            Object self = chain.getThisObject();
+            if (service.isInstance(self) && self instanceof InputMethodService ime) {
+                GboardExtras ex = extras;
+                if (ex != null) ex.onWindowHidden();
+                Window win = windowOf(ime);
+                if (win != null) {
+                    XiaomiHyperMaterial.onWindowHidden(win);
+                    if (glass.isActiveFor(win)) {
+                        glass.onWindowHidden(ime);
+                    }
+                }
+            }
             return result;
         });
     }
 
-    private static void prepare(InputMethodService ime, boolean theme) {
+    private void prepare(InputMethodService ime) {
+        ensurePrefs();
         GboardFlagRuntimeContext.attach(ime);
-        if (theme) GlassSetup.ensure(ime);
+        if (flag(Prefs.GLASS, true) && flag(Prefs.GLASS_THEME, true)) {
+            GlassSetup.ensure(ime);
+        }
     }
 
     void hook(Executable method, XposedInterface.Hooker hooker) {

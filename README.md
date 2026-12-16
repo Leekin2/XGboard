@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.1 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.1)**
+**[Download v1.2 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.2)**
 
 ---
 

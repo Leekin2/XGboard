@@ -5,9 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ./gradlew.bat -q assembleRelease
 BT="${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}/build-tools/36.0.0"
-VER=$(grep -oP "versionName '\K[^']+" app/build.gradle)
+VER=$(grep -oP "versionName\s*=?\s*['\"]\K[^'\"]+" app/build.gradle)
 mkdir -p out
-python -I tools/pack_engine.py app/build/outputs/apk/release/app-release.apk engine/clipfix.dex engine/kashi.dex out/unsigned.apk
+python -I tools/pack_engine.py app/build/outputs/apk/release/app-release.apk engine/clipfix.dex out/unsigned.apk
 "$BT/zipalign.exe" -f -P 16 4 out/unsigned.apk out/aligned.apk
 "$BT/apksigner.bat" sign --ks "$USERPROFILE/.android/debug.keystore" --ks-pass pass:android \
     --ks-key-alias androiddebugkey --key-pass pass:android --out "out/XGboard-$VER.apk" out/aligned.apk

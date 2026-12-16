@@ -1,7 +1,10 @@
 package io.github.leekin2.xgboard;
 
+import android.content.SharedPreferences;
+import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
+import java.lang.reflect.Executable;
 
 /**
  * Runs HyperClipFix's hook engine (com.clipboardfix.XposedInit, jiangshangwan/ClipboardFix,
@@ -26,29 +29,136 @@ final class ClipFixEngine {
     }
 
     /**
-     * The framework as the engine sees it: the same, except its own settings group, which goes
-     * through KashiBridge.engineView so the parts the Kashi bar already does stay off.
+     * The framework as the engine sees it: filters overlapping preferences through
+     * {@link KashiBridge#engineView} and surgically blocks unconditional clipfix.dex hooks
+     * that would otherwise collide with the pure-Java {@code xiaomi/*} bar & clipboard engine
+     * while preserving clipboard group filtering when enabled.
      */
-    private static final class EngineView implements io.github.libxposed.api.XposedInterface {
+    private static final class EngineView implements XposedInterface {
         private final XposedModule host;
+        private volatile SharedPreferences cachedOwn;
+        private volatile SharedPreferences cachedClipReal;
 
         EngineView(XposedModule host) { this.host = host; }
 
-        @Override public android.content.SharedPreferences getRemotePreferences(String group) {
-            android.content.SharedPreferences real = host.getRemotePreferences(group);
+        private SharedPreferences ownPrefs() {
+            SharedPreferences p = cachedOwn;
+            if (p != null) return p;
+            try {
+                p = host.getRemotePreferences(Prefs.GROUP);
+                if (p != null) cachedOwn = p;
+            } catch (Throwable ignored) { }
+            return p;
+        }
+
+        private SharedPreferences realClipPrefs() {
+            SharedPreferences p = cachedClipReal;
+            if (p != null) return p;
+            try {
+                p = host.getRemotePreferences(GROUP);
+                if (p != null) cachedClipReal = p;
+            } catch (Throwable ignored) { }
+            return p;
+        }
+
+        private boolean isGroupFilterEnabled() {
+            try {
+                SharedPreferences clip = realClipPrefs();
+                return clip != null && clip.getBoolean("clipboard_group_filter", false);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        private boolean shouldBlockHook(Executable origin) {
+            if (origin == null || !KashiBridge.enabled(ownPrefs())) return false;
+            Class<?> owner = origin.getDeclaringClass();
+            if (owner == null) return false;
+            String cls = owner.getName();
+            String name = origin.getName();
+
+            // 1) SwitchPanelGlassHook: double glass / blur on IME switch popup.
+            if ("com.miui.inputmethod.InputMethodSwitchPopupView".equals(cls)) return true;
+            if ("android.widget.PopupWindow".equals(cls) && "setContentView".equals(name)) return true;
+
+            // 2) ClipboardCopyDiag: stack-trace + WeChat UID probe on every setPrimaryClip.
+            if ("android.content.ClipboardManager".equals(cls) && "setPrimaryClip".equals(name)) return true;
+
+            // 3) ImeUnlockHook: duplicate framework/dex hooks (and loadDex swallowing).
+            if ("android.inputmethodservice.InputMethodModuleManager".equals(cls) && "loadDex".equals(name)) return true;
+            if (cls.startsWith("android.inputmethodservice.InputMethodServiceInjector")
+                    || cls.startsWith("android.inputmethodservice.InputMethodServiceStubImpl")
+                    || cls.startsWith("com.miui.inputmethod.InputMethodBottomManager")) {
+                return true;
+            }
+
+            // 4) SystemRelayHook & ClipWriteTraceHook: system_server broadcast/clipboard tracing.
+            if ("com.android.server.am.ActivityManagerService".equals(cls)
+                    && name.startsWith("broadcastIntent")) {
+                return true;
+            }
+            if ("com.android.server.clipboard.ClipboardService".equals(cls)) return true;
+
+            // 5) ClearConfirmTextHook: global TextView.setText hook.
+            if ("android.widget.TextView".equals(cls) && "setText".equals(name)) return true;
+
+            // 6) CrossDeviceClipboardHook colliding hooks (MAX_CLIP_LIST=20 truncation, pin/clear/image races).
+            if ("com.miui.inputmethod.InputMethodClipboardAdapter".equals(cls)) {
+                if ("setClipboardList".equals(name) || "removeClipboardListItem".equals(name)) {
+                    return true;
+                }
+                if (!isGroupFilterEnabled()) {
+                    return true;
+                }
+            }
+            if ("com.miui.inputmethod.InputMethodClipboardPhrasePopupView".equals(cls)) {
+                if (name.startsWith("lambda$clearClipBoardData$")
+                        || "deleteClipboardListItemAndTrack".equals(name)
+                        || "deleteSavedFile".equals(name)) {
+                    return true;
+                }
+                if (!isGroupFilterEnabled()) {
+                    return true;
+                }
+            }
+            if ("com.miui.inputmethod.MiuiClipboardManager".equals(cls)) {
+                if ("getCrossDeviceClipboardData".equals(name)
+                        || "getClipboardData".equals(name)
+                        || "buildRecyclerViewDisplayList".equals(name)
+                        || "addContentListToJsonArray".equals(name)
+                        || "getNoExpiredClipboardData".equals(name)
+                        || "shouldRemoveCurrentElement".equals(name)
+                        || "deleteExpiredImgBasedClipboard".equals(name)
+                        || "recordClipboardData".equals(name)) {
+                    return true;
+                }
+            }
+            if ("android.widget.PopupWindow".equals(cls) && "showAtLocation".equals(name)) {
+                return !isGroupFilterEnabled();
+            }
+            return false;
+        }
+
+        @Override public SharedPreferences getRemotePreferences(String group) {
+            SharedPreferences real = null;
+            try { real = host.getRemotePreferences(group); } catch (Throwable ignored) { }
             if (!GROUP.equals(group)) return real;
-            android.content.SharedPreferences own = null;
-            try { own = host.getRemotePreferences(Prefs.GROUP); } catch (Throwable ignored) { }
-            return KashiBridge.engineView(real, own);
+            if (real != null) cachedClipReal = real;
+            return KashiBridge.engineView(real, ownPrefs());
         }
         @Override public int getApiVersion() { return host.getApiVersion(); }
         @Override public String getFrameworkName() { return host.getFrameworkName(); }
         @Override public String getFrameworkVersion() { return host.getFrameworkVersion(); }
         @Override public long getFrameworkVersionCode() { return host.getFrameworkVersionCode(); }
         @Override public long getFrameworkProperties() { return host.getFrameworkProperties(); }
-        @Override public HookBuilder hook(java.lang.reflect.Executable origin) { return host.hook(origin); }
+        @Override public HookBuilder hook(Executable origin) {
+            if (shouldBlockHook(origin)) {
+                return new NoOpHookBuilder(origin);
+            }
+            return host.hook(origin);
+        }
         @Override public HookBuilder hookClassInitializer(Class<?> origin) { return host.hookClassInitializer(origin); }
-        @Override public boolean deoptimize(java.lang.reflect.Executable executable) { return host.deoptimize(executable); }
+        @Override public boolean deoptimize(Executable executable) { return host.deoptimize(executable); }
         @Override public Invoker<?, java.lang.reflect.Method> getInvoker(java.lang.reflect.Method method) { return host.getInvoker(method); }
         @Override public <T> CtorInvoker<T> getInvoker(java.lang.reflect.Constructor<T> constructor) { return host.getInvoker(constructor); }
         @Override public void log(int priority, String tag, String msg) { host.log(priority, tag, msg); }
@@ -56,6 +166,25 @@ final class ClipFixEngine {
         @Override public android.content.pm.ApplicationInfo getModuleApplicationInfo() { return host.getModuleApplicationInfo(); }
         @Override public String[] listRemoteFiles() { return host.listRemoteFiles(); }
         @Override public android.os.ParcelFileDescriptor openRemoteFile(String name) throws java.io.FileNotFoundException { return host.openRemoteFile(name); }
+    }
+
+    private static final class NoOpHookBuilder implements XposedInterface.HookBuilder {
+        private final Executable origin;
+        private String id = "xgboard-blocked";
+
+        NoOpHookBuilder(Executable origin) { this.origin = origin; }
+
+        @Override public XposedInterface.HookBuilder setPriority(int priority) { return this; }
+        @Override public XposedInterface.HookBuilder setExceptionMode(XposedInterface.ExceptionMode mode) { return this; }
+        @Override public XposedInterface.HookBuilder setId(String id) { this.id = id; return this; }
+        @Override public XposedInterface.HookHandle intercept(XposedInterface.Hooker hooker) {
+            return new XposedInterface.HookHandle() {
+                @Override public Executable getExecutable() { return origin; }
+                @Override public void unhook() { }
+                @Override public String getId() { return id; }
+                @Override public XposedInterface.HookHandle replaceHook(XposedInterface.Hooker next) { return this; }
+            };
+        }
     }
 
     void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) { part.onModuleLoaded(param); }

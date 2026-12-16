@@ -5,7 +5,8 @@
     <string name="tab_settings">设置</string>
     <string name="status_working">工作中</string>
     <string name="status_inactive">未激活</string>
-    <string name="status_version" formatted="true">版本 %1$s · API 102</string>
+    <string name="status_version" formatted="true">版本 %1$s · API %2$d</string>
+    <string name="status_version_plain" formatted="true">版本 %1$s</string>
     <string name="status_count" formatted="true">已开启 %1$d / %2$d 项功能 · 点按打开 LSPosed</string>
     <string name="status_enable">请在 LSPosed 中启用 XGboard</string>
     <string name="no_lsposed">未连接 LSPosed</string>
@@ -13,6 +14,8 @@
     <string name="reloaded">已重启 Gboard、剪贴板和设备互联</string>
     <string name="soft_rebooting">正在软重启</string>
     <string name="lsposed_opening">正在打开 LSPosed</string>
+    <string name="lsposed_open_failed">无法打开 LSPosed</string>
+    <string name="open_link_failed">无法打开链接</string>
     <string name="g_keyboard">键盘</string>
     <string name="g_glass">透明效果</string>
     <string name="g_clipboard">剪贴板</string>
@@ -52,7 +55,7 @@
     <string name="t_sink">键盘下沉</string>
     <string name="s_sink">去除 Gboard 自带的底部留白，使键盘与小米输入法对齐</string>
     <string name="t_kashi_bar">增强键盘栏</string>
-    <string name="s_kashi_bar">底栏按钮 13 种快捷功能、长按菜单、底栏与剪贴板跟随键盘颜色、置顶、无限历史</string>
+    <string name="s_kashi_bar">底栏按钮 13 种快捷功能、长按菜单、底栏与剪贴板跟随键盘颜色、置顶、可调历史上限</string>
     <string name="t_compact">精简底栏</string>
     <string name="s_compact">将小米底栏从 55dp 缩小到 36dp，按钮保留</string>
     <string name="t_glass">毛玻璃透明</string>
@@ -119,4 +122,7 @@
     <string name="wt_req_aicore">AI 写作工具需要 Android AICore。请安装以启用此功能。</string>
     <string name="wt_download_gboard">Gboard Beta · 立即下载</string>
     <string name="wt_download_aicore">Android AICore · 立即下载</string>
+    <string name="wt_dismiss">隐藏</string>
+    <string name="clipboard_limit_title">剪贴板历史上限</string>
+    <string name="clipboard_limit_unlimited">无限制</string>
 </resources>

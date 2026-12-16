@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,6 +71,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,6 +134,10 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.window.WindowListPopup
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import androidx.compose.material3.Icon as MIcon
 import androidx.compose.material3.Scaffold as MScaffold
@@ -139,6 +145,7 @@ import androidx.compose.material3.Switch as MSwitch
 import androidx.compose.material3.Text as MText
 import androidx.compose.material3.TextButton as MTextButton
 import top.yukonga.miuix.kmp.basic.Icon as XIcon
+import top.yukonga.miuix.kmp.basic.Slider as XSliderControl
 import top.yukonga.miuix.kmp.basic.Text as XText
 
 /** One switch: [group] is the remote preferences group its hook reads; [requires] folds it under that switch. */
@@ -195,9 +202,14 @@ private val EXTRAS = listOf(
     Toggle(XG, Prefs.EMOJI_EXTRAS, false, R.string.t_emoji_extras, R.string.s_emoji_extras, Icons.Rounded.AddReaction),
     Toggle(XG, Prefs.TRANSLATE_UNLIMIT, false, R.string.t_translate_unlimit, R.string.s_translate_unlimit, Icons.Rounded.Translate),
     Toggle(XG, Prefs.PIXEL_EXTRAS, false, R.string.t_pixel_extras, R.string.s_pixel_extras, Icons.Rounded.Tune),
-    Toggle(XG, Prefs.SWIPE_DISMISS, false, R.string.t_swipe_dismiss, R.string.s_swipe_dismiss, Icons.Rounded.SwipeDown),
-    Toggle(XG, Prefs.SHIFT_DELETE, false, R.string.t_shift_delete, R.string.s_shift_delete, Icons.Rounded.Backspace),
 )
+
+private val GESTURES = listOf(
+    Toggle(XG, Prefs.SWIPE_DISMISS, false, R.string.t_swipe_dismiss, R.string.s_swipe_dismiss, Icons.Rounded.SwipeDown),
+    Toggle(XG, Prefs.SHIFT_DELETE, false, R.string.t_shift_delete, R.string.s_shift_delete, Icons.AutoMirrored.Rounded.Backspace),
+)
+
+private val CLIPBOARD_LIMITS = listOf(20, 30, 50, 100, 200, 0)
 
 /** The app's languages, as in XApps; the first launch picks the system language, else English. */
 private enum class AppLanguage(val code: String, val label: String) {
@@ -217,11 +229,11 @@ private val GROUPS = listOf(
     Group(R.string.g_keyboard, KEYBOARD),
     Group(R.string.g_glass, GLASS),
     Group(R.string.g_clipboard, CLIPBOARD),
-    Group(R.string.g_hidden, EXTRAS.dropLast(2)),
-    Group(R.string.g_gestures, EXTRAS.takeLast(2)),
+    Group(R.string.g_hidden, EXTRAS),
+    Group(R.string.g_gestures, GESTURES),
 )
 
-private val ALL = KEYBOARD + GLASS + CLIPBOARD + EXTRAS
+private val ALL = KEYBOARD + GLASS + CLIPBOARD + EXTRAS + GESTURES
 
 /** Clipboard-engine switches the advanced keyboard bar already covers; hidden while it is on. */
 private val COVERED_BY_BAR = setOf("ime_fullscreen_unlock", "clipboard_unlimit_count", "clipboard_unlimit_time",
@@ -241,12 +253,18 @@ private data class WritingToolsDeps(val hasAiCore: Boolean, val hasGboardBeta: B
 private object ModuleService {
     @Volatile var current: XposedService? = null
         private set
+    val io = Executors.newSingleThreadExecutor()
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(XposedService?) -> Unit>()
     private var registered = false
 
     @Synchronized
     fun observe(listener: (XposedService?) -> Unit): () -> Unit {
-        listeners += listener
+        var notified = false
+        val wrapped: (XposedService?) -> Unit = { value ->
+            notified = true
+            listener(value)
+        }
+        listeners += wrapped
         if (!registered) {
             registered = true
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
@@ -262,18 +280,24 @@ private object ModuleService {
                 }
             })
         }
-        current?.let(listener)
-        return { listeners -= listener }
+        if (!notified) current?.let(wrapped)
+        return { listeners -= wrapped }
     }
 }
 
 class MainActivity : ComponentActivity() {
     private var stopObserving: (() -> Unit)? = null
     private var service by mutableStateOf<XposedService?>(null)
+    private var prefsReady by mutableStateOf(false)
+    private var prefsLoaded by mutableStateOf(false)
+    private var apiVersion by mutableIntStateOf(0)
     private var confirmReboot by mutableStateOf(false)
     private var look by mutableStateOf(Look())
     private var wtDeps by mutableStateOf(WritingToolsDeps(true, true))
+    private var wtDismissed by mutableStateOf(false)
     private val values = mutableStateMapOf<String, Any>()
+    private val writeSeq = ConcurrentHashMap<String, Long>()
+    private val seqGen = AtomicLong(0L)
     private var language by mutableStateOf(AppLanguage.EN)
     private var res by mutableStateOf<Resources?>(null)
     private val ui by lazy { getSharedPreferences("xgboard_ui", Context.MODE_PRIVATE) }
@@ -283,11 +307,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         look = Look(ui.getBoolean("hyper_style", true), ui.getInt("look_theme", 0),
             ui.getBoolean("look_monet", true), ui.getBoolean("look_blur", true))
+        wtDismissed = ui.getBoolean("wt_warning_dismissed", false)
         useLanguage(AppLanguage.of(ui.getString("language", null)) ?: AppLanguage.forSystem())
         wtDeps = checkWritingToolsDeps(this)
-        stopObserving = ModuleService.observe { value ->
-            runOnUiThread { service = value; if (value != null) load(value) }
-        }
+        stopObserving = ModuleService.observe { value -> onServiceChanged(value) }
         setContent {
             var tab by rememberSaveable { mutableIntStateOf(0) }
             Theme(look) {
@@ -326,19 +349,59 @@ class MainActivity : ComponentActivity() {
 
     private fun s(id: Int, vararg args: Any): String = (res ?: resources).getString(id, *args)
 
-    private fun prefs(group: String): SharedPreferences? =
-        runCatching { service?.getRemotePreferences(group) }.getOrNull()
+    private fun onServiceChanged(value: XposedService?) {
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            service = value
+            if (value == null) {
+                prefsReady = false
+                prefsLoaded = false
+                apiVersion = 0
+            }
+        }
+        if (value != null) load(value)
+    }
+
+    private fun readIntCompat(p: SharedPreferences, key: String, default: Int): Int {
+        runCatching { return p.getInt(key, default) }
+        return runCatching { p.getString(key, null)?.trim()?.toIntOrNull() }.getOrNull() ?: default
+    }
 
     private fun load(value: XposedService) {
-        for (t in ALL) {
-            val p = runCatching { value.getRemotePreferences(t.group) }.getOrNull() ?: continue
-            values[id(t.group, t.key)] = runCatching { p.getBoolean(t.key, t.default) }.getOrDefault(t.default)
+        ModuleService.io.execute {
+            val xg = runCatching { value.getRemotePreferences(XG) }.getOrNull()
+            if (xg == null) {
+                runOnUiThread {
+                    if (!isDestroyed && service === value) {
+                        prefsReady = false
+                        prefsLoaded = true
+                        apiVersion = 0
+                    }
+                }
+                return@execute
+            }
+            val api = runCatching { value.apiVersion }.getOrDefault(0)
+            val loaded = HashMap<String, Any>(ALL.size + 6)
+            val groups = HashMap<String, SharedPreferences?>()
+            groups[XG] = xg
+            for (t in ALL) {
+                val p = groups.getOrPut(t.group) { runCatching { value.getRemotePreferences(t.group) }.getOrNull() }
+                loaded[id(t.group, t.key)] = if (p == null) t.default
+                    else runCatching { p.getBoolean(t.key, t.default) }.getOrDefault(t.default)
+            }
+            loaded[id(XG, Prefs.GLASS_OPACITY)] = readIntCompat(xg, Prefs.GLASS_OPACITY, 40)
+            loaded[id(XG, Prefs.GLASS_BLUR)] = readIntCompat(xg, Prefs.GLASS_BLUR, 20)
+            loaded[id(XG, Prefs.BOTTOM_PADDING)] = readIntCompat(xg, Prefs.BOTTOM_PADDING, 0)
+            loaded[id(XG, Prefs.CLIPBOARD_LIMIT)] = readIntCompat(xg, Prefs.CLIPBOARD_LIMIT, Prefs.DEFAULT_CLIPBOARD_LIMIT)
+            loaded[id(XG, Prefs.THEME_REQUEST)] = readIntCompat(xg, Prefs.THEME_REQUEST, 0)
+            runOnUiThread {
+                if (isDestroyed || service !== value) return@runOnUiThread
+                values.putAll(loaded)
+                apiVersion = api
+                prefsReady = true
+                prefsLoaded = true
+            }
         }
-        val xg = runCatching { value.getRemotePreferences(XG) }.getOrNull()
-        values[id(XG, Prefs.GLASS_OPACITY)] = runCatching { xg?.getInt(Prefs.GLASS_OPACITY, 40) }.getOrNull() ?: 40
-        values[id(XG, Prefs.GLASS_BLUR)] = runCatching { xg?.getString(Prefs.GLASS_BLUR, "20")?.toIntOrNull() }.getOrNull() ?: 20
-        values[id(XG, Prefs.BOTTOM_PADDING)] = runCatching { xg?.getInt(Prefs.BOTTOM_PADDING, 0) }.getOrNull() ?: 0
-        values[id(XG, Prefs.THEME_REQUEST)] = runCatching { xg?.getInt(Prefs.THEME_REQUEST, 0) }.getOrNull() ?: 0
     }
 
     private fun id(group: String, key: String) = "$group/$key"
@@ -346,7 +409,11 @@ class MainActivity : ComponentActivity() {
     private fun children(t: Toggle) = ALL.filter { it.requires == t.key }
     private fun barOn() = bool(KEYBOARD.first { it.key == Prefs.KASHI_BAR })
     private fun aiWritingOn() = bool(EXTRAS.first { it.key == Prefs.AI_WRITING })
-    private fun showWtWarning() = aiWritingOn() && !wtDeps.ready
+    private fun showWtWarning() = connected && prefsLoaded && aiWritingOn() && !wtDeps.ready && !wtDismissed
+    private fun dismissWtWarning() {
+        wtDismissed = true
+        ui.edit().putBoolean("wt_warning_dismissed", true).apply()
+    }
     private fun hiddenByBar(t: Toggle) = barOn() && (t.key in COVERED_BY_BAR || t.requires in COVERED_BY_BAR)
 
     private fun checkWritingToolsDeps(context: Context): WritingToolsDeps {
@@ -355,22 +422,25 @@ class MainActivity : ComponentActivity() {
             pm.getPackageInfo("com.google.android.aicore", 0).applicationInfo?.enabled == true
         }.getOrDefault(false)
         val hasGboardBeta = runCatching {
-            pm.getPackageInfo("com.google.android.inputmethod.latin", 0).versionName
-                ?.lowercase(Locale.ROOT)?.contains("beta") == true
+            val info = pm.getPackageInfo("com.google.android.inputmethod.latin", 0)
+            info.applicationInfo?.enabled == true &&
+                info.versionName?.lowercase(Locale.ROOT)?.contains("beta") == true
         }.getOrDefault(false)
         return WritingToolsDeps(hasAiCore, hasGboardBeta)
     }
 
     private fun openUrl(url: String) {
-        runCatching {
+        val ok = runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        }.isSuccess
+        if (!ok) toast(s(R.string.open_link_failed))
     }
 
     private fun openPlayStore(pkg: String) {
-        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+        val play = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+            .setPackage("com.android.vending")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { startActivity(market) }.isFailure) {
+        if (runCatching { startActivity(play) }.isFailure) {
             openUrl("https://play.google.com/store/apps/details?id=$pkg")
         }
     }
@@ -383,77 +453,234 @@ class MainActivity : ComponentActivity() {
     private fun opacity() = values[id(XG, Prefs.GLASS_OPACITY)] as? Int ?: 40
     private fun blurRadius() = values[id(XG, Prefs.GLASS_BLUR)] as? Int ?: 20
     private fun bottomPadding() = values[id(XG, Prefs.BOTTOM_PADDING)] as? Int ?: 0
+    private fun clipboardLimit() = values[id(XG, Prefs.CLIPBOARD_LIMIT)] as? Int ?: Prefs.DEFAULT_CLIPBOARD_LIMIT
+    private fun clipboardLimitLabel(v: Int) = if (v <= 0) s(R.string.clipboard_limit_unlimited) else v.toString()
+
+    private fun nextSeq(fullKey: String): Long = seqGen.incrementAndGet().also { writeSeq[fullKey] = it }
 
     /** Asks Gboard to select the glass theme again (light or dark, as the system), then restarts it. */
     private fun applyTheme() {
-        val p = prefs(XG) ?: return toast(s(R.string.no_lsposed))
-        val next = (values[id(XG, Prefs.THEME_REQUEST)] as? Int ?: 0) + 1
-        if (!write { p.edit().putInt(Prefs.THEME_REQUEST, next).apply() }) return
-        values[id(XG, Prefs.THEME_REQUEST)] = next
-        reload()
+        val svc = service
+        if (svc == null || !prefsReady) return toast(s(R.string.no_lsposed))
+        val fullKey = id(XG, Prefs.THEME_REQUEST)
+        val prev = values[fullKey] as? Int ?: 0
+        val next = prev + 1
+        val seq = nextSeq(fullKey)
+        values[fullKey] = next
+        val reloadedMsg = s(R.string.reloaded)
+        val notRunningMsg = s(R.string.not_running)
+        val rootMsg = s(R.string.root_needed)
+        ModuleService.io.execute {
+            val ok = runCatching {
+                svc.getRemotePreferences(XG).edit().putInt(Prefs.THEME_REQUEST, next).commit()
+            }.getOrDefault(false)
+            if (ok) {
+                su("killall com.miui.phrase com.milink.service; killall com.google.android.inputmethod.latin",
+                    reloadedMsg, notRunningMsg, rootMsg)
+            } else {
+                runOnUiThread {
+                    if (!isDestroyed && writeSeq[fullKey] == seq) values[fullKey] = prev
+                    toast(s(R.string.no_lsposed))
+                }
+            }
+        }
     }
-    private fun parentOn(t: Toggle): Boolean = t.requires == null || ALL.first { it.key == t.requires }.let(::bool)
+
+    private fun parentOn(t: Toggle): Boolean =
+        t.requires == null || ALL.firstOrNull { it.key == t.requires }?.let(::bool) == true
 
     private fun set(t: Toggle, on: Boolean) {
-        val p = prefs(t.group) ?: return toast(s(R.string.no_lsposed))
-        if (!write { p.edit().putBoolean(t.key, on).apply() }) return
-        values[id(t.group, t.key)] = on
+        val svc = service
+        if (svc == null || !prefsReady) return toast(s(R.string.no_lsposed))
+        val fullKey = id(t.group, t.key)
+        val prev = bool(t)
+        val seq = nextSeq(fullKey)
+        values[fullKey] = on
+        if (t.key == Prefs.AI_WRITING && on && wtDismissed) {
+            wtDismissed = false
+            ui.edit().putBoolean("wt_warning_dismissed", false).apply()
+        }
+        ModuleService.io.execute {
+            val ok = runCatching {
+                svc.getRemotePreferences(t.group).edit().putBoolean(t.key, on).commit()
+            }.getOrDefault(false)
+            if (!ok) {
+                runOnUiThread {
+                    if (!isDestroyed && writeSeq[fullKey] == seq) values[fullKey] = prev
+                    toast(s(R.string.no_lsposed))
+                }
+            }
+        }
     }
 
-    private fun setInt(key: String, v: Int, asString: Boolean) {
-        val p = prefs(XG) ?: return toast(s(R.string.no_lsposed))
-        if (!write { p.edit().apply { if (asString) putString(key, v.toString()) else putInt(key, v) }.apply() }) return
-        values[id(XG, key)] = v
+    private fun setInt(key: String, v: Int, asString: Boolean, onFailed: (() -> Unit)? = null) {
+        val svc = service
+        if (svc == null || !prefsReady) {
+            onFailed?.invoke()
+            toast(s(R.string.no_lsposed))
+            return
+        }
+        val fullKey = id(XG, key)
+        val prev = values[fullKey]
+        val seq = nextSeq(fullKey)
+        values[fullKey] = v
+        ModuleService.io.execute {
+            val ok = runCatching {
+                val editor = svc.getRemotePreferences(XG).edit()
+                if (asString) editor.putString(key, v.toString()) else editor.putInt(key, v)
+                editor.commit()
+            }.getOrDefault(false)
+            if (!ok) {
+                runOnUiThread {
+                    if (!isDestroyed && writeSeq[fullKey] == seq) {
+                        if (prev != null) values[fullKey] = prev else values.remove(fullKey)
+                        onFailed?.invoke()
+                    }
+                    toast(s(R.string.no_lsposed))
+                }
+            }
+        }
     }
 
-    /** A remote preference write; LSPosed can drop the service under us, which must not crash the app. */
-    private fun write(block: () -> Unit): Boolean = runCatching(block).isSuccess.also { if (!it) toast(s(R.string.no_lsposed)) }
+    private val suBusy = AtomicBoolean(false)
 
-    @Volatile private var suBusy = false
-
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    private fun toast(text: String) {
+        val appCtx = applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Toast.makeText(appCtx, text, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     /** Runs [cmd] as root; [failed] is shown when root works but the command itself fails. */
-    private fun su(cmd: String, done: String, failed: String = done) {
+    private fun su(cmd: String, done: String, failed: String = done, rootMsg: String = s(R.string.root_needed),
+                   onNoRoot: (() -> Boolean)? = null) {
         // One root command at a time: a double tap must not start two restarts.
-        if (suBusy) return
-        suBusy = true
+        if (!suBusy.compareAndSet(false, true)) return
+        val appCtx = applicationContext
         Thread {
-            val result = runCatching {
-                val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "echo xg-root; $cmd"))
-                // A root prompt nobody answers must not hang the button forever. The output is a few
-                // bytes, so it is read after the wait without filling the pipe.
-                val finished = process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
-                if (!finished) process.destroy()
-                val rooted = finished && process.inputStream.bufferedReader().readLine() == "xg-root"
-                rooted to (finished && process.exitValue() == 0)
-            }.getOrDefault(false to false)
-            suBusy = false
-            runOnUiThread { toast(if (!result.first) s(R.string.root_needed) else if (result.second) done else failed) }
+            val result = try {
+                runCatching {
+                    val process = ProcessBuilder("su", "-c", "echo xg-root; $cmd")
+                        .redirectErrorStream(true)
+                        .start()
+                    var rooted = false
+                    val reader = Thread {
+                        runCatching {
+                            process.inputStream.bufferedReader().useLines { lines ->
+                                var first = true
+                                for (line in lines) {
+                                    if (first) {
+                                        rooted = line.trim() == "xg-root"
+                                        first = false
+                                    }
+                                }
+                            }
+                        }
+                    }.apply { isDaemon = true; start() }
+                    val finished = process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+                    if (!finished) process.destroyForcibly()
+                    reader.join(1000)
+                    rooted to (finished && process.exitValue() == 0)
+                }.getOrDefault(false to false)
+            } finally {
+                suBusy.set(false)
+            }
+            val msg = when {
+                !result.first -> if (onNoRoot?.invoke() == true) null else rootMsg
+                result.second -> done
+                else -> failed
+            }
+            if (msg != null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
         }.start()
     }
 
-    /** Restarts Gboard, the clipboard app and Mi Connect without switching the default keyboard. */
-    private fun reload() = su("killall com.miui.phrase com.milink.service; killall com.google.android.inputmethod.latin",
-        s(R.string.reloaded), s(R.string.not_running))
+    /** Restarts Gboard, the clipboard app and Mi Connect after pending preference commits finish. */
+    private fun reload() {
+        val reloadedMsg = s(R.string.reloaded)
+        val notRunningMsg = s(R.string.not_running)
+        val rootMsg = s(R.string.root_needed)
+        ModuleService.io.execute {
+            su("killall com.miui.phrase com.milink.service; killall com.google.android.inputmethod.latin",
+                reloadedMsg, notRunningMsg, rootMsg)
+        }
+    }
 
     /** Soft reboot: restarts system_server without killing zygote so LSPosed/Zygisk modules stay active. */
-    private fun softReboot() = su("am restart || killall system_server", s(R.string.soft_rebooting))
+    private fun softReboot() {
+        val msg = s(R.string.soft_rebooting)
+        val rootMsg = s(R.string.root_needed)
+        ModuleService.io.execute {
+            su("am restart || killall system_server", msg, msg, rootMsg)
+        }
+    }
 
-    /** Opens the LSPosed manager through its parasitic launcher. */
-    private fun openLsposed() = su("am start -c org.lsposed.manager.LAUNCH_MANAGER -a android.intent.action.MAIN " +
-        "-n com.android.shell/.BugreportWarningActivity", s(R.string.lsposed_opening))
+    /** Opens the LSPosed manager through its parasitic launcher, with standalone fallback if unrooted. */
+    private fun openLsposed() {
+        val appCtx = applicationContext
+        val opening = s(R.string.lsposed_opening)
+        val failed = s(R.string.lsposed_open_failed)
+        val rootMsg = s(R.string.root_needed)
+        su("am start -c org.lsposed.manager.LAUNCH_MANAGER -a android.intent.action.MAIN " +
+            "-n com.android.shell/.BugreportWarningActivity", opening, failed, rootMsg) {
+            val launch = appCtx.packageManager.getLaunchIntentForPackage("org.lsposed.manager")
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return@su false
+            runCatching { appCtx.startActivity(launch); true }.getOrDefault(false)
+        }
+    }
 
-    private val connected get() = service != null
+    private val connected get() = service != null && prefsReady
     private fun statusTitle() = if (connected) s(R.string.status_working) else s(R.string.status_inactive)
-    private fun statusLine() = s(R.string.status_version, BuildConfig.VERSION_NAME)
+    private fun statusLine() = if (connected && apiVersion > 0)
+        s(R.string.status_version, BuildConfig.VERSION_NAME, apiVersion)
+    else s(R.string.status_version_plain, BuildConfig.VERSION_NAME)
     private fun statusHint(): String {
         if (!connected) return s(R.string.status_enable)
         val visible = ALL.filterNot(::hiddenByBar)
-        return s(R.string.status_count, visible.count { bool(it) }, visible.size)
+        return s(R.string.status_count, visible.count { bool(it) && parentOn(it) }, visible.size)
     }
     private val title get() = "XGboard"
     private val subtitle get() = s(R.string.app_subtitle)
+
+    @Composable
+    private fun XClipboardLimitRow() {
+        var open by remember { mutableStateOf(false) }
+        val current = clipboardLimit()
+        Box {
+            ArrowPreference(title = s(R.string.clipboard_limit_title), summary = clipboardLimitLabel(current),
+                startAction = { XRowIcon(Icons.Rounded.ContentPaste, connected) }, enabled = connected, onClick = { open = true })
+            WindowListPopup(show = open, onDismissRequest = { open = false }, alignment = PopupPositionProvider.Align.End) {
+                ListPopupColumn {
+                    CLIPBOARD_LIMITS.forEachIndexed { index, item ->
+                        DropdownImpl(text = clipboardLimitLabel(item), optionSize = CLIPBOARD_LIMITS.size,
+                            isSelected = item == current, index = index,
+                            onSelectedIndexChange = { open = false; setInt(Prefs.CLIPBOARD_LIMIT, CLIPBOARD_LIMITS[it], false) })
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun MClipboardLimitRow(index: Int, count: Int) {
+        var open by remember { mutableStateOf(false) }
+        val current = clipboardLimit()
+        Box {
+            MItem(index, count, Icons.Rounded.ContentPaste, s(R.string.clipboard_limit_title), connected, { open = true },
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = { MText(clipboardLimitLabel(current)) })
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                CLIPBOARD_LIMITS.forEach { item ->
+                    DropdownMenuItem(text = { MText(clipboardLimitLabel(item)) },
+                        onClick = { open = false; setInt(Prefs.CLIPBOARD_LIMIT, item, false) },
+                        trailingIcon = if (item == current) { { MIcon(Icons.Rounded.Check, null) } } else null)
+                }
+            }
+        }
+    }
 
     @Composable
     private fun XLanguageRow() {
@@ -528,8 +755,9 @@ class MainActivity : ComponentActivity() {
                             GROUPS.forEach { g ->
                                 XGroup(s(g.title)) {
                                     g.items.filter { it.requires == null && !hiddenByBar(it) }.forEach { XToggleTree(it) }
+                                    if (g.items === CLIPBOARD && barOn()) XClipboardLimitRow()
                                     if (g.items === KEYBOARD) XSlider(Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
-                                        bottomPadding(), 0..48, connected) { setInt(Prefs.BOTTOM_PADDING, it, false) }
+                                        bottomPadding(), 0..48, connected) { v, onFail -> setInt(Prefs.BOTTOM_PADDING, v, false, onFail) }
                                 }
                             }
                             XGroup(s(R.string.g_actions)) {
@@ -620,7 +848,11 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     XIcon(Icons.Rounded.WarningAmber, null, Modifier.size(28.dp), tint = content)
                     Spacer(Modifier.width(12.dp))
-                    XText(s(R.string.wt_req_title), color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    XText(s(R.string.wt_req_title), Modifier.weight(1f), color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = ::dismissWtWarning),
+                        contentAlignment = Alignment.Center) {
+                        XIcon(Icons.Rounded.Close, s(R.string.wt_dismiss), Modifier.size(20.dp), tint = content.copy(alpha = 0.8f))
+                    }
                 }
                 XText(wtWarningBody(), color = content.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 Spacer(Modifier.height(14.dp))
@@ -665,14 +897,16 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun XRowIcon(icon: ImageVector) {
-        XIcon(icon, null, Modifier.padding(end = 16.dp).size(24.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    private fun XRowIcon(icon: ImageVector, enabled: Boolean = true) {
+        val colors = MiuixTheme.colorScheme
+        XIcon(icon, null, Modifier.padding(end = 16.dp).size(24.dp),
+            tint = if (enabled) colors.onSurfaceVariantSummary else colors.disabledOnSecondaryVariant)
     }
 
     @Composable
     private fun XToggle(icon: ImageVector, title: String, summary: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
         SwitchPreference(checked = checked, onCheckedChange = onChange, title = title, summary = summary,
-            startAction = { XRowIcon(icon) }, enabled = enabled, modifier = Modifier.semantics { role = Role.Switch })
+            startAction = { XRowIcon(icon, enabled) }, enabled = enabled, modifier = Modifier.semantics { role = Role.Switch })
     }
 
     /** A switch; its dependent switches (and the glass sliders) fold under it, as in XApps. */
@@ -690,37 +924,55 @@ class MainActivity : ComponentActivity() {
         BasicComponent(
             modifier = Modifier.semantics { stateDescription = if (on) s(R.string.on) else s(R.string.off) },
             title = s(t.title), summary = s(t.summary),
-            startAction = { XRowIcon(t.icon) },
+            startAction = { XRowIcon(t.icon, connected) },
             endActions = {
                 XIcon(Icons.Rounded.ExpandMore, s(R.string.options), Modifier.padding(end = 8.dp).rotate(turn),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions)
+                    tint = if (connected) MiuixTheme.colorScheme.onSurfaceVariantActions else MiuixTheme.colorScheme.disabledOnSecondaryVariant)
                 Switch(on, { set(t, it) }, enabled = connected)
             },
+            enabled = connected,
             onClick = { open = !open })
         AnimatedVisibility(open, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
             Column {
                 kids.forEach { k -> XToggle(k.icon, s(k.title), s(k.summary), bool(k), connected && on) { set(k, it) } }
                 if (sliders) {
-                    XSlider(Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, connected && on) { setInt(Prefs.GLASS_OPACITY, it, false) }
-                    XSlider(Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, connected && on) { setInt(Prefs.GLASS_BLUR, it, true) }
+                    XSlider(Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, connected && on) { v, onFail ->
+                        setInt(Prefs.GLASS_OPACITY, v, false, onFail)
+                    }
+                    XSlider(Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, connected && on) { v, onFail ->
+                        setInt(Prefs.GLASS_BLUR, v, true, onFail)
+                    }
                 }
             }
         }
     }
 
     @Composable
-    private fun XSlider(icon: ImageVector, title: String, unit: String, value: Int, range: IntRange, enabled: Boolean, onDone: (Int) -> Unit) {
-        var current by remember(value) { mutableStateOf(value.toFloat()) }
+    private fun XSlider(icon: ImageVector, title: String, unit: String, value: Int, range: IntRange, enabled: Boolean,
+                        onDone: (Int, () -> Unit) -> Unit) {
+        val clamped = value.coerceIn(range.first, range.last).toFloat()
+        var current by remember(clamped) { mutableStateOf(clamped) }
+        val colors = MiuixTheme.colorScheme
+        val titleColor = if (enabled) colors.onSurface else colors.disabledOnSurface
+        val valueColor = if (enabled) colors.onSurfaceVariantSummary else colors.disabledOnSecondaryVariant
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                XRowIcon(icon)
-                XText(title, Modifier.weight(1f), fontSize = 17.sp)
-                XText("${current.roundToInt()}$unit", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
+                XRowIcon(icon, enabled)
+                XText(title, Modifier.weight(1f), color = titleColor, fontSize = 17.sp)
+                XText("${current.roundToInt()}$unit", color = valueColor, fontSize = 14.sp)
             }
-            Slider(value = current, onValueChange = { current = it }, onValueChangeFinished = { onDone(current.roundToInt()) },
-                valueRange = range.first.toFloat()..range.last.toFloat(), enabled = enabled,
-                modifier = Modifier.padding(start = 40.dp))
+            Spacer(Modifier.height(6.dp))
+            XSliderControl(
+                value = current,
+                onValueChange = { current = it },
+                modifier = Modifier.padding(start = 40.dp),
+                enabled = enabled,
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                onValueChangeFinished = {
+                    onDone(current.roundToInt()) { current = clamped }
+                }
+            )
         }
     }
 
@@ -760,17 +1012,23 @@ class MainActivity : ComponentActivity() {
                                 val visible = g.items.filterNot(::hiddenByBar)
                                 val glass = g.items === GLASS
                                 val keyboard = g.items === KEYBOARD
-                                val count = visible.size + if (glass) 2 else if (keyboard) 1 else 0
+                                val showClipLimit = g.items === CLIPBOARD && barOn()
+                                val count = visible.size + if (glass) 2 else if (keyboard || showClipLimit) 1 else 0
                                 MGroup(s(g.title)) {
                                     visible.forEachIndexed { i, t ->
                                         MToggle(i, count, t.icon, s(t.title), s(t.summary), bool(t), connected && parentOn(t)) { set(t, it) }
                                     }
+                                    if (showClipLimit) MClipboardLimitRow(visible.size, count)
                                     if (keyboard) MSlider(visible.size, count, Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
-                                        bottomPadding(), 0..48, connected) { setInt(Prefs.BOTTOM_PADDING, it, false) }
+                                        bottomPadding(), 0..48, connected) { v, onFail -> setInt(Prefs.BOTTOM_PADDING, v, false, onFail) }
                                     if (glass) {
-                                        val on = bool(GLASS[0]) && connected
-                                        MSlider(visible.size, count, Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, on) { setInt(Prefs.GLASS_OPACITY, it, false) }
-                                        MSlider(visible.size + 1, count, Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, on) { setInt(Prefs.GLASS_BLUR, it, true) }
+                                        val on = bool(GLASS.first { it.key == Prefs.GLASS }) && connected
+                                        MSlider(visible.size, count, Icons.Rounded.Opacity, s(R.string.opacity), "%", opacity(), 0..100, on) { v, onFail ->
+                                            setInt(Prefs.GLASS_OPACITY, v, false, onFail)
+                                        }
+                                        MSlider(visible.size + 1, count, Icons.Rounded.Grain, s(R.string.blur_strength), "", blurRadius(), 0..60, on) { v, onFail ->
+                                            setInt(Prefs.GLASS_BLUR, v, true, onFail)
+                                        }
                                     }
                                 }
                             }
@@ -791,7 +1049,7 @@ class MainActivity : ComponentActivity() {
                             }
                             MGroup(s(R.string.g_app)) {
                                 MRow(0, 2, Icons.Rounded.Extension, s(R.string.open_lsposed), s(R.string.open_lsposed_summary), ::openLsposed)
-                                MRow(1, 2, Icons.Rounded.Info, "XGboard ${BuildConfig.VERSION_NAME}", s(R.string.about_summary)) {}
+                                MStaticRow(1, 2, Icons.Rounded.Info, "XGboard ${BuildConfig.VERSION_NAME}", s(R.string.about_summary))
                             }
                         }
                         Spacer(Modifier.height(112.dp))
@@ -846,7 +1104,11 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MIcon(Icons.Rounded.WarningAmber, null, Modifier.size(28.dp))
                     Spacer(Modifier.width(12.dp))
-                    MText(s(R.string.wt_req_title), style = MaterialTheme.typography.titleMedium)
+                    MText(s(R.string.wt_req_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = ::dismissWtWarning),
+                        contentAlignment = Alignment.Center) {
+                        MIcon(Icons.Rounded.Close, s(R.string.wt_dismiss), Modifier.size(20.dp), tint = content.copy(alpha = 0.8f))
+                    }
                 }
                 MText(wtWarningBody(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp).alpha(0.85f))
                 Spacer(Modifier.height(14.dp))
@@ -914,6 +1176,30 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun MStaticItem(index: Int, count: Int, icon: ImageVector, title: String, enabled: Boolean,
+                            trailing: (@Composable () -> Unit)? = null, supporting: @Composable () -> Unit) {
+        SegmentedListItem(
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ListItemDefaults.segmentedShapes(index, count),
+            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                supportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+            enabled = enabled, verticalAlignment = Alignment.CenterVertically,
+            leadingContent = {
+                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    MIcon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            trailingContent = trailing, supportingContent = supporting, content = { MText(title) })
+    }
+
+    @Composable
+    private fun MStaticRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String) {
+        MStaticItem(index, count, icon, title, true, supporting = { MText(summary) })
+    }
+
+    @Composable
     private fun MRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
         MItem(index, count, icon, title, true, onClick,
             trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) }, supporting = { MText(summary) })
@@ -934,13 +1220,26 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun MSlider(index: Int, count: Int, icon: ImageVector, title: String, unit: String, value: Int,
-                        range: IntRange, enabled: Boolean, onDone: (Int) -> Unit) {
-        var current by remember(value) { mutableStateOf(value.toFloat()) }
-        MItem(index, count, icon, title, enabled, {},
-            trailing = { MText("${current.roundToInt()}$unit", style = MaterialTheme.typography.labelLarge) },
+                        range: IntRange, enabled: Boolean, onDone: (Int, () -> Unit) -> Unit) {
+        val clamped = value.coerceIn(range.first, range.last).toFloat()
+        val state = rememberSliderState(
+            value = clamped,
+            trackRange = range.first.toFloat()..range.last.toFloat()
+        )
+        LaunchedEffect(clamped) {
+            if (!state.isDragging) state.value = clamped
+        }
+        MStaticItem(index, count, icon, title, enabled,
+            trailing = { MText("${state.value.roundToInt()}$unit", style = MaterialTheme.typography.labelLarge) },
             supporting = {
-                Slider(value = current, onValueChange = { current = it }, onValueChangeFinished = { onDone(current.roundToInt()) },
-                    valueRange = range.first.toFloat()..range.last.toFloat(), enabled = enabled)
+                Slider(
+                    state = state,
+                    enabled = enabled,
+                    onValueChange = { state.value = it },
+                    onValueChangeFinished = {
+                        onDone(state.value.roundToInt()) { state.value = clamped }
+                    }
+                )
             })
     }
 

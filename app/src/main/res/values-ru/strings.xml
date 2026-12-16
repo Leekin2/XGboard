@@ -5,7 +5,8 @@
     <string name="tab_settings">Настройки</string>
     <string name="status_working">Работает</string>
     <string name="status_inactive">Не активен</string>
-    <string name="status_version" formatted="true">Версия %1$s · API 102</string>
+    <string name="status_version" formatted="true">Версия %1$s · API %2$d</string>
+    <string name="status_version_plain" formatted="true">Версия %1$s</string>
     <string name="status_count" formatted="true">Включено функций: %1$d из %2$d · Нажмите, чтобы открыть LSPosed</string>
     <string name="status_enable">Включите XGboard в LSPosed</string>
     <string name="no_lsposed">Нет связи с LSPosed</string>
@@ -13,6 +14,8 @@
     <string name="reloaded">Gboard, буфер обмена и связь с устройствами перезапущены</string>
     <string name="soft_rebooting">Мягкая перезагрузка</string>
     <string name="lsposed_opening">Открытие LSPosed</string>
+    <string name="lsposed_open_failed">Не удалось открыть LSPosed</string>
+    <string name="open_link_failed">Не удалось открыть ссылку</string>
     <string name="g_keyboard">Клавиатура</string>
     <string name="g_glass">Прозрачность</string>
     <string name="g_clipboard">Буфер обмена</string>
@@ -52,7 +55,7 @@
     <string name="t_sink">Опустить клавиатуру</string>
     <string name="s_sink">Убирает собственный нижний отступ Gboard, клавиатура опускается до уровня клавиатуры Xiaomi</string>
     <string name="t_kashi_bar">Расширенная панель клавиатуры</string>
-    <string name="s_kashi_bar">13 действий для кнопок панели, меню по долгому нажатию, панель и буфер в цвет клавиатуры, закрепление, история без ограничений</string>
+    <string name="s_kashi_bar">13 действий для кнопок панели, меню по долгому нажатию, панель и буфер в цвет клавиатуры, закрепление, настраиваемый лимит истории</string>
     <string name="t_compact">Тонкая нижняя панель</string>
     <string name="s_compact">Уменьшает нижнюю панель Xiaomi с 55dp до 36dp, кнопки остаются</string>
     <string name="t_glass">Стеклянная прозрачность</string>
@@ -119,4 +122,7 @@
     <string name="wt_req_aicore">Для ИИ-инструментов требуется Android AICore. Установите его для работы функции.</string>
     <string name="wt_download_gboard">Gboard Beta · Скачать сейчас</string>
     <string name="wt_download_aicore">Android AICore · Скачать сейчас</string>
+    <string name="wt_dismiss">Скрыть</string>
+    <string name="clipboard_limit_title">Лимит истории буфера</string>
+    <string name="clipboard_limit_unlimited">Без ограничений</string>
 </resources>

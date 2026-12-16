@@ -5,7 +5,8 @@
     <string name="tab_settings">Settings</string>
     <string name="status_working">Working</string>
     <string name="status_inactive">Not active</string>
-    <string name="status_version" formatted="true">Version %1$s · API 102</string>
+    <string name="status_version" formatted="true">Version %1$s · API %2$d</string>
+    <string name="status_version_plain" formatted="true">Version %1$s</string>
     <string name="status_count" formatted="true">%1$d / %2$d features on · Tap to open LSPosed</string>
     <string name="status_enable">Enable XGboard in LSPosed</string>
     <string name="no_lsposed">No LSPosed connection</string>
@@ -13,6 +14,8 @@
     <string name="reloaded">Gboard, Clipboard and Device connection restarted</string>
     <string name="soft_rebooting">Soft rebooting</string>
     <string name="lsposed_opening">Opening LSPosed</string>
+    <string name="lsposed_open_failed">Could not open LSPosed</string>
+    <string name="open_link_failed">Could not open link</string>
     <string name="g_keyboard">Keyboard</string>
     <string name="g_glass">Transparency</string>
     <string name="g_clipboard">Clipboard</string>
@@ -42,7 +45,7 @@
     <string name="open_lsposed">Open LSPosed</string>
     <string name="open_lsposed_summary">Scope: Gboard, System framework, Clipboard and favorites, Device connection, Settings</string>
     <string name="about_summary">Gboard module for HyperOS</string>
-    <string name="opacity">Background opacity</string>
+    <string name="opacity">Background transparency</string>
     <string name="blur_strength">Blur strength</string>
     <string name="options">Options</string>
     <string name="on">On</string>
@@ -52,7 +55,7 @@
     <string name="t_sink">Lower the keyboard</string>
     <string name="s_sink">Removes Gboard\'s own bottom space so the keyboard sits level with the Xiaomi keyboard</string>
     <string name="t_kashi_bar">Advanced keyboard bar</string>
-    <string name="s_kashi_bar">13 shortcuts for the bar buttons, long-press menu, keyboard-coloured bar and clipboard, pins, unlimited history</string>
+    <string name="s_kashi_bar">13 shortcuts for the bar buttons, long-press menu, keyboard-coloured bar and clipboard, pins, custom history limit</string>
     <string name="t_compact">Slim bottom bar</string>
     <string name="s_compact">Shrinks Xiaomi\'s bottom bar from 55dp to 36dp, keeps the buttons</string>
     <string name="t_glass">Glass transparency</string>
@@ -119,4 +122,7 @@
     <string name="wt_req_aicore">AI writing tools require Android AICore. Install it to enable this feature.</string>
     <string name="wt_download_gboard">Gboard Beta · Download now</string>
     <string name="wt_download_aicore">Android AICore · Download now</string>
+    <string name="wt_dismiss">Dismiss</string>
+    <string name="clipboard_limit_title">Clipboard history limit</string>
+    <string name="clipboard_limit_unlimited">Unlimited</string>
 </resources>

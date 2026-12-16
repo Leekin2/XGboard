@@ -4,30 +4,39 @@ plugins {
 }
 
 android {
-    namespace 'io.github.leekin2.xgboard'
+    namespace = 'io.github.leekin2.xgboard'
     compileSdk { version = release(37) }
-    buildToolsVersion '36.0.0'
+    buildToolsVersion = '36.0.0'
     defaultConfig {
-        applicationId 'io.github.leekin2.xgboard'
-        minSdk 33
-        targetSdk 36
-        versionCode 11
-        versionName '1.1'
+        applicationId = 'io.github.leekin2.xgboard'
+        minSdk = 33
+        targetSdk = 36
+        versionCode = 12
+        versionName = '1.2'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
-            minifyEnabled true
-            shrinkResources true
+            signingConfig = signingConfigs.debug
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildFeatures { compose true; buildConfig true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // Keep native libs uncompressed and 16KB-aligned in the APK (loaded directly via dlopen).
-    packaging { jniLibs { useLegacyPackaging false } }
-    lint { abortOnError false; checkReleaseBuilds false }
+    packaging { jniLibs { useLegacyPackaging = false } }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
 }
 
 dependencies {

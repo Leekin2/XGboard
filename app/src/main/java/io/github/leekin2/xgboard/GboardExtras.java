@@ -6,12 +6,15 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
 import android.inputmethodservice.InputMethodService;
-import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.inputmethod.EditorInfo;
+import android.widget.TextView;
+import dev.jason.gboardpatches.extension.flagsettings.GboardFlagRuntimeContext;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -36,10 +39,28 @@ import java.util.WeakHashMap;
 final class GboardExtras {
     private final XGboardModule module;
     private final SharedPreferences prefs;
+    private volatile WeakReference<InputMethodService> activeIme = new WeakReference<>(null);
 
     GboardExtras(XGboardModule module, SharedPreferences prefs) {
         this.module = module;
         this.prefs = prefs;
+    }
+
+    private SharedPreferences livePrefs() {
+        return prefs != null ? prefs : GlassPrefs.remote;
+    }
+
+    void attachIme(InputMethodService ime) {
+        if (ime != null) activeIme = new WeakReference<>(ime);
+    }
+
+    void onWindowShown(InputMethodService ime) {
+        attachIme(ime);
+        refreshPadding();
+    }
+
+    void onWindowHidden() {
+        shiftHeld = false;
     }
 
     private boolean on(String key) {
@@ -47,7 +68,8 @@ final class GboardExtras {
     }
 
     private boolean on(String key, boolean fallback) {
-        try { return prefs == null ? fallback : prefs.getBoolean(key, fallback); } catch (Throwable t) { return fallback; }
+        SharedPreferences p = livePrefs();
+        try { return p == null ? fallback : p.getBoolean(key, fallback); } catch (Throwable t) { return fallback; }
     }
 
     private static boolean hasSplit(ApplicationInfo app, String split) {
@@ -131,7 +153,6 @@ final class GboardExtras {
             // Keep Rambler's own toolbar enabled so accessory/listening mode renders visibly on 18.8.4+.
             flags.put("enable_rambler_al_toolbar", Boolean.TRUE);
             flags.put("agentic_dictation_enable_proactive_parallel_asr", Boolean.FALSE);
-            flags.put("agentic_dictation_enable_seamless_fallback", Boolean.FALSE);
             if (on(Prefs.RAMBLER_VERBATIM)) {
                 flags.put("jetson_lite_skip_cleanup_byte_threshold", Long.MAX_VALUE);
             }
@@ -163,29 +184,32 @@ final class GboardExtras {
                 flags.put(f, Boolean.TRUE);
             }
         }
+        String stamp = cacheStamp(app);
         try (DexKitHolder dexkit = new DexKitHolder(app.sourceDir)) {
             if (!flags.isEmpty()) {
                 try {
-                    hookFlags(loader, app, flags, dexkit);
+                    hookFlags(loader, app, stamp, flags, dexkit);
                 } catch (Throwable failure) {
                     module.error("hidden flags unavailable", failure);
                 }
             }
             if (aiWriting) {
                 try {
-                    hookWritingToolsEntrance(loader, app, dexkit);
+                    hookWritingToolsEntrance(loader, app, stamp, dexkit);
                 } catch (Throwable failure) {
                     module.error("writing tools entrance unavailable", failure);
                 }
             }
             if (on(Prefs.ADV_VOICE, true)) {
-                try {
-                    hookDictationSplitNow(loader, app, dexkit);
-                } catch (Throwable failure) {
-                    module.error("dictation module install hook unavailable", failure);
+                if (!hasSplit(app, "dictation_feature_split")) {
+                    try {
+                        hookDictationSplitNow(loader, app, stamp, dexkit);
+                    } catch (Throwable failure) {
+                        module.error("dictation module install hook unavailable", failure);
+                    }
                 }
                 try {
-                    hookTurkishDictation(loader, app, dexkit);
+                    hookTurkishDictation(loader, app, stamp, dexkit);
                 } catch (Throwable failure) {
                     module.error("turkish dictation unavailable", failure);
                 }
@@ -200,7 +224,6 @@ final class GboardExtras {
         }
         try {
             hookBottomPadding(loader);
-            hookPaddingRefresh(loader);
         } catch (Throwable failure) {
             module.error("bottom padding unavailable", failure);
         }
@@ -230,11 +253,21 @@ final class GboardExtras {
         }
     }
 
+    private String cacheStamp(ApplicationInfo app) {
+        File apk = new File(app.sourceDir);
+        long modStamp = 0L;
+        try {
+            String modPath = module.getModuleApplicationInfo().sourceDir;
+            if (modPath != null) modStamp = new File(modPath).lastModified();
+        } catch (Throwable ignored) { }
+        return apk.length() + ":" + apk.lastModified() + ":" + BuildConfig.VERSION_CODE + ":" + modStamp + ":v2";
+    }
+
     // ---------------------------------------------------------------- hidden flags
 
-    private void hookFlags(ClassLoader loader, ApplicationInfo app, Map<String, Object> overrides,
+    private void hookFlags(ClassLoader loader, ApplicationInfo app, String stamp, Map<String, Object> overrides,
             DexKitHolder dexkit) throws Exception {
-        Method getter = flagGetter(loader, app, dexkit);
+        Method getter = flagGetter(loader, app, stamp, dexkit);
         Field name = null;
         for (Field f : getter.getDeclaringClass().getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers()) || f.getType() != String.class) continue;
@@ -267,12 +300,17 @@ final class GboardExtras {
         if (forced instanceof Double) {
             // Writing tools: the output-language filter drops Turkish results; turn it off.
             if ("writing_tools_language_similarity_threshold".equals(key)) return result instanceof Double ? forced : result;
-            // Next-word threshold: only the APK default is moved, a remote value is kept.
-            return result instanceof Double d && d == -1.05d ? forced : result;
+            // Next-word threshold: only relax a stricter threshold, keeping any looser remote value.
+            return result instanceof Double d && d > (Double) forced ? forced : result;
         }
         if (forced instanceof String) {
             if (!(result instanceof String text)) return result;
-            if ("nga_lab_modeless_smartedit_regex_version".equals(key)) return text.isEmpty() ? forced : result;
+            if ("nga_lab_modeless_smartedit_regex_version".equals(key)
+                    || "writing_helper_model_version".equals(key)
+                    || "writing_helper_voice_input_model_version".equals(key)
+                    || "writing_helper_text_stylization_model_version".equals(key)) {
+                return text.isEmpty() ? forced : result;
+            }
             return forced;
         }
         return result;
@@ -284,8 +322,9 @@ final class GboardExtras {
      * shows. That one answer is mapped to the proofread handler (2), as on Gboard's own fallback.
      * Resolved dynamically via DexKit (and cached per Gboard APK) so it survives Gboard updates.
      */
-    private void hookWritingToolsEntrance(ClassLoader loader, ApplicationInfo app, DexKitHolder dexkit) throws Exception {
-        Method reader = writingToolsReader(loader, app, dexkit);
+    private void hookWritingToolsEntrance(ClassLoader loader, ApplicationInfo app, String stamp,
+            DexKitHolder dexkit) throws Exception {
+        Method reader = writingToolsReader(loader, app, stamp, dexkit);
         if (reader == null) throw new IllegalStateException("writing tools handler reader not found");
         module.hook(reader, chain -> {
             Object result = chain.proceed();
@@ -295,9 +334,8 @@ final class GboardExtras {
                 + reader.getDeclaringClass().getName() + "." + reader.getName());
     }
 
-    private static Method writingToolsReader(ClassLoader loader, ApplicationInfo app, DexKitHolder dexkit) throws Exception {
-        File apk = new File(app.sourceDir);
-        String stamp = apk.length() + ":" + apk.lastModified() + ":" + BuildConfig.VERSION_NAME;
+    private static Method writingToolsReader(ClassLoader loader, ApplicationInfo app, String stamp,
+            DexKitHolder dexkit) throws Exception {
         String dir = app.deviceProtectedDataDir != null ? app.deviceProtectedDataDir : app.dataDir;
         File cache = new File(dir, "files/xgboard_wt_reader");
         try {
@@ -391,20 +429,28 @@ final class GboardExtras {
      * maps locale availability to SBG_AVAILABLE. All targets are resolved dynamically via DexKit
      * and cached per Gboard APK so they survive Gboard updates.
      */
-    private void hookTurkishDictation(ClassLoader loader, ApplicationInfo app, DexKitHolder dexkit) throws Exception {
-        TurkishDictationTarget target = turkishDictationTarget(loader, app, dexkit);
+    private void hookTurkishDictation(ClassLoader loader, ApplicationInfo app, String stamp,
+            DexKitHolder dexkit) throws Exception {
+        TurkishDictationTarget target = turkishDictationTarget(loader, app, stamp, dexkit);
         if (target == null) return;
         final java.util.Locale tr = java.util.Locale.forLanguageTag("tr-TR");
+        final boolean hasDictationSplit = hasSplit(app, "dictation_feature_split");
         target.locales.setAccessible(true);
         for (Constructor<?> c : target.checker.getDeclaredConstructors()) {
             module.hook(c, chain -> {
                 Object result = chain.proceed();
                 Object self = chain.getThisObject();
                 Object current = target.locales.get(self);
-                if (current instanceof Set && !((Set<?>) current).contains(tr)) {
-                    Set<Object> wider = new HashSet<>((Set<?>) current);
-                    wider.add(tr);
-                    target.locales.set(self, wider);
+                if (current instanceof Set<?> currentSet) {
+                    Object toAdd = resolveTurkishSetElement(currentSet, tr);
+                    if (toAdd != null && !currentSet.contains(toAdd)) {
+                        Set<Object> wider = new HashSet<>(currentSet);
+                        wider.add(toAdd);
+                        Object wrapped = adaptSetFieldType(target.locales.getType(), wider);
+                        if (wrapped != null) {
+                            target.locales.set(self, wrapped);
+                        }
+                    }
                 }
                 return result;
             });
@@ -416,21 +462,49 @@ final class GboardExtras {
             }
             return chain.proceed();
         });
-        module.hook(target.availability, chain -> {
-            Object result = chain.proceed();
-            Object lang = chain.getArg(1);
-            return lang instanceof String && ((String) lang).startsWith("tr") ? target.sbgAvailable : result;
-        });
+        if (hasDictationSplit) {
+            module.hook(target.availability, chain -> {
+                Object result = chain.proceed();
+                Object lang = chain.getArg(1);
+                return isTurkishTag(lang) ? target.sbgAvailable : result;
+            });
+        }
         module.info("turkish dictation ready via "
                 + target.checker.getName() + "." + target.locales.getName() + ", "
-                + target.engine.getDeclaringClass().getName() + "." + target.engine.getName() + ", "
-                + target.availability.getDeclaringClass().getName() + "." + target.availability.getName());
+                + target.engine.getDeclaringClass().getName() + "." + target.engine.getName()
+                + (hasDictationSplit
+                        ? ", " + target.availability.getDeclaringClass().getName() + "." + target.availability.getName()
+                        : " (sbg skipped: split missing)"));
+    }
+
+    private static boolean isTurkishTag(Object value) {
+        if (!(value instanceof String s)) return false;
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        return "tr".equals(lower) || lower.startsWith("tr-") || lower.startsWith("tr_");
+    }
+
+    private static Object resolveTurkishSetElement(Set<?> current, java.util.Locale trLocale) {
+        for (Object item : current) {
+            if (item == null) continue;
+            if (item instanceof java.util.Locale) return trLocale;
+            if (item instanceof String) return "tr-TR";
+            return null;
+        }
+        return trLocale;
+    }
+
+    private static Object adaptSetFieldType(Class<?> fieldType, Set<Object> set) {
+        if (fieldType.isInstance(set)) return set;
+        try {
+            Method copyOf = fieldType.getMethod("copyOf", java.util.Collection.class);
+            Object copied = copyOf.invoke(null, set);
+            if (fieldType.isInstance(copied)) return copied;
+        } catch (Throwable ignored) { }
+        return null;
     }
 
     private static TurkishDictationTarget turkishDictationTarget(ClassLoader loader, ApplicationInfo app,
-            DexKitHolder dexkit) throws Exception {
-        File apk = new File(app.sourceDir);
-        String stamp = apk.length() + ":" + apk.lastModified() + ":" + BuildConfig.VERSION_NAME;
+            String stamp, DexKitHolder dexkit) throws Exception {
         String dir = app.deviceProtectedDataDir != null ? app.deviceProtectedDataDir : app.dataDir;
         File cache = new File(dir, "files/xgboard_tr_dictation");
         try {
@@ -445,7 +519,7 @@ final class GboardExtras {
                 Method engine = limited.getDeclaredMethod(saved[4], java.util.Locale.class);
                 Class<?> sbg = loader.loadClass(saved[5]);
                 Method avail = findSbgAvailabilityMethod(sbg, saved[6]);
-                if (locales.getType() == Set.class && engine.getReturnType() == boolean.class && avail != null) {
+                if (Set.class.isAssignableFrom(locales.getType()) && engine.getReturnType() == boolean.class && avail != null) {
                     Object sbgAvailable = sbgAvailableEnum(avail.getReturnType());
                     if (sbgAvailable != null) {
                         return new TurkishDictationTarget(checker, locales, engine, avail, sbgAvailable);
@@ -486,7 +560,7 @@ final class GboardExtras {
             Field setField = null;
             int setCount = 0;
             for (Field f : cls.getDeclaredFields()) {
-                if (!Modifier.isStatic(f.getModifiers()) && f.getType() == Set.class) {
+                if (!Modifier.isStatic(f.getModifiers()) && Set.class.isAssignableFrom(f.getType())) {
                     setField = f;
                     setCount++;
                 }
@@ -586,8 +660,9 @@ final class GboardExtras {
      * request into an immediate install. Play Core classes are resolved dynamically via DexKit and
      * cached per Gboard APK so they survive Gboard updates.
      */
-    private void hookDictationSplitNow(ClassLoader loader, ApplicationInfo app, DexKitHolder dexkit) throws Exception {
-        DictationSplitTarget target = dictationSplitTarget(loader, app, dexkit);
+    private void hookDictationSplitNow(ClassLoader loader, ApplicationInfo app, String stamp,
+            DexKitHolder dexkit) throws Exception {
+        DictationSplitTarget target = dictationSplitTarget(loader, app, stamp, dexkit);
         if (target == null) return;
         target.makeRequest.setAccessible(true);
         target.makeBuilder.setAccessible(true);
@@ -595,12 +670,25 @@ final class GboardExtras {
         target.startInstall.setAccessible(true);
         module.hook(target.deferredInstall, chain -> {
             Object arg = chain.getArg(0);
-            if (arg instanceof List && ((List<?>) arg).contains("dictation_feature_split")) {
+            if (arg instanceof List<?> requested && requested.contains("dictation_feature_split")) {
                 try {
                     Object b = target.makeBuilder.newInstance();
                     target.addModule.invoke(b, "dictation_feature_split");
                     Object result = target.startInstall.invoke(chain.getThisObject(), target.makeRequest.newInstance(b));
                     module.info("dictation module install started now");
+                    List<Object> others = new java.util.ArrayList<>();
+                    for (Object item : requested) {
+                        if (!"dictation_feature_split".equals(item)) others.add(item);
+                    }
+                    if (!others.isEmpty()) {
+                        try {
+                            Object[] args = chain.getArgs().toArray();
+                            args[0] = others;
+                            chain.proceed(args);
+                        } catch (Throwable forwardFailure) {
+                            module.error("deferred split forward failed", forwardFailure);
+                        }
+                    }
                     return result;
                 } catch (Throwable failure) {
                     module.error("immediate dictation install failed", failure);
@@ -613,9 +701,7 @@ final class GboardExtras {
     }
 
     private static DictationSplitTarget dictationSplitTarget(ClassLoader loader, ApplicationInfo app,
-            DexKitHolder dexkit) throws Exception {
-        File apk = new File(app.sourceDir);
-        String stamp = apk.length() + ":" + apk.lastModified() + ":" + BuildConfig.VERSION_NAME;
+            String stamp, DexKitHolder dexkit) throws Exception {
         String dir = app.deviceProtectedDataDir != null ? app.deviceProtectedDataDir : app.dataDir;
         File cache = new File(dir, "files/xgboard_dictation_split");
         try {
@@ -697,25 +783,41 @@ final class GboardExtras {
             throw new IllegalStateException("dictation split request not found");
         }
         // 2. SplitInstallManager impl: logs both "deferredInstall(%s)" and "startInstall(%s,%s)".
+        //    Match deferredInstall directly via MethodMatcher usingStrings("deferredInstall(%s)") so
+        //    other Task(List) methods (deferredUninstall / deferredLanguageInstall) never cause ambiguity.
         Method deferred = null;
         Method start = null;
+        List<Method> deferredByString = findMethodsUsingStrings(
+                loader, dexkit, Collections.singletonList("deferredInstall(%s)"));
         for (Class<?> impl : findClassesUsingStrings(loader, dexkit,
                 java.util.Arrays.asList("deferredInstall(%s)", "startInstall(%s,%s)"))) {
             Method s = null;
             for (Method m : impl.getDeclaredMethods()) {
-                if (!Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 1
-                        && m.getParameterTypes()[0] == request) {
+                if (!Modifier.isStatic(m.getModifiers()) && !m.isSynthetic() && !m.isBridge()
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0] == request) {
                     if (s != null) { s = null; break; }
                     s = m;
                 }
             }
             if (s == null) continue;
             Method d = null;
-            for (Method m : impl.getDeclaredMethods()) {
-                if (!Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 1
-                        && m.getParameterTypes()[0] == List.class && m.getReturnType() == s.getReturnType()) {
-                    if (d != null) { d = null; break; }
+            for (Method m : deferredByString) {
+                if (m.getDeclaringClass() == impl && !Modifier.isStatic(m.getModifiers())
+                        && !m.isSynthetic() && !m.isBridge()
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0] == List.class
+                        && m.getReturnType() == s.getReturnType()) {
+                    if (d != null && !d.equals(m)) { d = null; break; }
                     d = m;
+                }
+            }
+            if (d == null) {
+                for (Method m : impl.getDeclaredMethods()) {
+                    if (!Modifier.isStatic(m.getModifiers()) && !m.isSynthetic() && !m.isBridge()
+                            && m.getParameterCount() == 1 && m.getParameterTypes()[0] == List.class
+                            && m.getReturnType() == s.getReturnType()) {
+                        if (d != null) { d = null; break; }
+                        d = m;
+                    }
                 }
             }
             if (d != null) {
@@ -730,15 +832,34 @@ final class GboardExtras {
         return new DictationSplitTarget(request, builder, makeRequest, makeBuilder, addModule, deferred, start);
     }
 
+    private static List<Method> findMethodsUsingStrings(ClassLoader loader, DexKitHolder dexkit,
+            List<String> strings) throws Exception {
+        Object bridge = dexkit.open();
+        Class<?> bridgeType = dexkit.bridgeType();
+        Class<?> matcherType = Class.forName("org.luckypray.dexkit.query.matchers.MethodMatcher");
+        Object matcher = matcherType.getMethod("create").invoke(null);
+        matcher = matcherType.getMethod("usingStrings", java.util.Collection.class).invoke(matcher, strings);
+        Class<?> findType = Class.forName("org.luckypray.dexkit.query.FindMethod");
+        Object find = findType.getMethod("create").invoke(null);
+        find = findType.getMethod("matcher", matcherType).invoke(find, matcher);
+        List<?> results = (List<?>) bridgeType.getMethod("findMethod", findType).invoke(bridge, find);
+        List<Method> out = new java.util.ArrayList<>(results.size());
+        for (Object data : results) {
+            try {
+                out.add((Method) data.getClass().getMethod("getMethodInstance", ClassLoader.class)
+                        .invoke(data, loader));
+            } catch (Throwable ignored) { }
+        }
+        return out;
+    }
+
     /**
      * The flag value getter: no arguments, returns Object, throws "Invalid flag: ". Cached per APK in
      * device-protected storage (Gboard can start before unlock); a failed search is cached too, so a
      * Gboard update that breaks it does not rescan the whole APK on every start. Only the main
      * process searches; other processes use the cache.
      */
-    private Method flagGetter(ClassLoader loader, ApplicationInfo app, DexKitHolder dexkit) throws Exception {
-        File apk = new File(app.sourceDir);
-        String stamp = apk.length() + ":" + apk.lastModified() + ":" + BuildConfig.VERSION_NAME;
+    private Method flagGetter(ClassLoader loader, ApplicationInfo app, String stamp, DexKitHolder dexkit) throws Exception {
         String dir = app.deviceProtectedDataDir != null ? app.deviceProtectedDataDir : app.dataDir;
         File cache = new File(dir, "files/xgboard_flag_getter");
         try {
@@ -779,16 +900,23 @@ final class GboardExtras {
         private final String apk;
         private Class<?> bridgeType;
         private Object bridge;
+        private boolean openFailed;
 
         DexKitHolder(String apk) { this.apk = apk; }
 
         Object open() throws Exception {
             if (bridge == null) {
-                System.loadLibrary("dexkit");
-                bridgeType = Class.forName("org.luckypray.dexkit.DexKitBridge");
-                Object companion = bridgeType.getField("Companion").get(null);
-                bridge = companion.getClass().getMethod("create", String.class).invoke(companion, apk);
-                if (bridge == null) throw new IllegalStateException("DexKit unavailable");
+                if (openFailed) throw new IllegalStateException("DexKit unavailable");
+                try {
+                    System.loadLibrary("dexkit");
+                    bridgeType = Class.forName("org.luckypray.dexkit.DexKitBridge");
+                    Object companion = bridgeType.getField("Companion").get(null);
+                    bridge = companion.getClass().getMethod("create", String.class).invoke(companion, apk);
+                    if (bridge == null) throw new IllegalStateException("DexKit unavailable");
+                } catch (Throwable t) {
+                    openFailed = true;
+                    throw t instanceof Exception e ? e : new IllegalStateException(t);
+                }
             }
             return bridge;
         }
@@ -833,7 +961,9 @@ final class GboardExtras {
         for (Object data : results) {
             Method m = (Method) data.getClass().getMethod("getMethodInstance", ClassLoader.class)
                     .invoke(data, loader);
-            if (m.getParameterCount() != 0 || Modifier.isStatic(m.getModifiers())) continue;
+            if (m.getParameterCount() != 0 || Modifier.isStatic(m.getModifiers())
+                    || m.isSynthetic() || m.isBridge()) continue;
+            if (m.equals(found)) continue;
             if (found != null && !found.getDeclaringClass().equals(m.getDeclaringClass())) {
                 throw new IllegalStateException("flag getter is ambiguous: " + found + ", " + m);
             }
@@ -849,7 +979,7 @@ final class GboardExtras {
                 "setFilters", android.text.InputFilter[].class);
         module.hook(setFilters, chain -> {
             Object self = chain.getThisObject();
-            if (self != null && self.getClass().getName().endsWith("EditTextOnKeyboard")) {
+            if (self instanceof TextView tv && isTranslateEditText(tv)) {
                 Object arg = chain.getArg(0);
                 if (arg instanceof android.text.InputFilter[] filters && filters.length > 0) {
                     java.util.List<android.text.InputFilter> kept = new java.util.ArrayList<>();
@@ -867,6 +997,31 @@ final class GboardExtras {
         });
     }
 
+    private static boolean isTranslateEditText(TextView tv) {
+        if (!tv.getClass().getName().endsWith("EditTextOnKeyboard")) return false;
+        int imeAction = tv.getImeOptions() & EditorInfo.IME_MASK_ACTION;
+        if (imeAction == EditorInfo.IME_ACTION_SEARCH) return false;
+        View cur = tv;
+        for (int depth = 0; depth < 5 && cur != null; depth++) {
+            int id = cur.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String name = cur.getResources().getResourceEntryName(id);
+                    if (name != null && !"0_resource_name_obfuscated".equals(name)) {
+                        String lower = name.toLowerCase(java.util.Locale.ROOT);
+                        if (lower.contains("translate")) return true;
+                        if (lower.contains("search") || lower.contains("emoji")
+                                || lower.contains("gif") || lower.contains("sticker")) {
+                            return false;
+                        }
+                    }
+                } catch (Throwable ignored) { }
+            }
+            cur = cur.getParent() instanceof View parent ? parent : null;
+        }
+        return true;
+    }
+
     /** Cursor trackpad also needs Gboard's "enable_scrub_move" preference. */
     private void hookScrubPreference() throws Exception {
         Class<?> impl = Class.forName("android.app.SharedPreferencesImpl");
@@ -879,7 +1034,8 @@ final class GboardExtras {
 
     // ---------------------------------------------------------------- bottom padding
 
-    private static final int BASE_PADDING = 0x7f0b5a01, LAST_PADDING = 0x7f0b5a02, WATCHED = 0x7f0b5a03;
+    // Use a non-app package byte (0x6e) so tag keys never collide with Gboard's 0x7f R.id table.
+    private static final int BASE_PADDING = 0x6e0b5a01, LAST_PADDING = 0x6e0b5a02, WATCHED = 0x6e0b5a03;
 
     /** Raises the whole keyboard by the "bottom space" setting (dp), read again on every attach. */
     private void hookBottomPadding(ClassLoader loader) throws Exception {
@@ -903,38 +1059,37 @@ final class GboardExtras {
 
     private final Map<View, Boolean> inputViews = new WeakHashMap<>();
 
-    /** Each time the keyboard shows, so a changed setting applies without restarting Gboard. */
-    private void hookPaddingRefresh(ClassLoader loader) throws Exception {
-        module.hook(imeMethod(loader, "onWindowShown"), chain -> {
-            Object result = chain.proceed();
-            java.util.List<View> views;
-            synchronized (inputViews) { views = new java.util.ArrayList<>(inputViews.keySet()); }
-            for (View v : views) if (v.isAttachedToWindow()) pad(v);
-            return result;
-        });
-    }
-
-    /** Gboard's own override (it may not call through to InputMethodService). */
-    private static Method imeMethod(ClassLoader loader, String name) throws Exception {
-        return loader.loadClass(XGboardModule.GBOARD_SERVICE).getMethod(name);
+    /** Called by XGboardModule on each keyboard show so a changed setting applies without restarting Gboard. */
+    void refreshPadding() {
+        java.util.List<View> views;
+        synchronized (inputViews) { views = new java.util.ArrayList<>(inputViews.keySet()); }
+        for (View v : views) if (v.isAttachedToWindow()) pad(v);
     }
 
     private void pad(View v) {
         int dp;
-        try { dp = prefs == null ? 0 : prefs.getInt(Prefs.BOTTOM_PADDING, 0); } catch (Throwable t) { dp = 0; }
+        SharedPreferences p = livePrefs();
+        try { dp = p == null ? 0 : p.getInt(Prefs.BOTTOM_PADDING, 0); } catch (Throwable t) { dp = 0; }
         Object last = v.getTag(LAST_PADDING);
         // Never used: leave Gboard's own padding alone.
         if (dp <= 0 && last == null) return;
         int current = v.getPaddingBottom();
-        Object saved = v.getTag(BASE_PADDING);
-        // If Gboard changed the padding since we last wrote it (rotation, insets, one-handed mode),
-        // its new value is the base.
-        int base = last instanceof Integer l && current == l && saved instanceof Integer i ? i : current;
         int px = Math.round(Math.max(0, Math.min(64, dp)) * v.getResources().getDisplayMetrics().density);
+        int base;
+        if (CompactBar.isBottomBarActive()) {
+            // CompactBar strips the navigation-bar inset under the HyperOS bar, so base is always 0.
+            base = 0;
+        } else {
+            Object saved = v.getTag(BASE_PADDING);
+            // If Gboard changed the padding since we last wrote it (rotation, insets, one-handed mode),
+            // its new value is the base.
+            base = last instanceof Integer l && current == l && saved instanceof Integer i ? i : current;
+        }
+        int target = base + px;
         v.setTag(BASE_PADDING, base);
-        v.setTag(LAST_PADDING, base + px);
-        if (current != base + px) {
-            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), base + px);
+        v.setTag(LAST_PADDING, dp > 0 ? target : null);
+        if (current != target) {
+            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), target);
         }
     }
 
@@ -983,8 +1138,12 @@ final class GboardExtras {
             return false;
         }
         if (swipe.consumed) return true;
-        int index = event.findPointerIndex(event.getPointerId(0));
-        if (event.getPointerCount() != 1 || index < 0) {
+        if (event.getPointerCount() != 1) {
+            swipe.reset();
+            return false;
+        }
+        int index = event.findPointerIndex(swipe.pointer);
+        if (index < 0) {
             swipe.reset();
             return false;
         }
@@ -992,6 +1151,11 @@ final class GboardExtras {
         float slop = ViewConfiguration.get(holder.getContext()).getScaledTouchSlop();
         if (!swipe.move(event.getPointerId(index), event.getRawX(), event.getRawY(), density, slop,
                 event.getEventTime(), ViewConfiguration.getLongPressTimeout())) {
+            return false;
+        }
+        InputMethodService ime = resolveIme(holder.getContext());
+        if (ime == null) {
+            swipe.reset();
             return false;
         }
         MotionEvent cancel = MotionEvent.obtain(event);
@@ -1003,9 +1167,17 @@ final class GboardExtras {
             cancelling.remove();
             cancel.recycle();
         }
-        InputMethodService ime = service(holder.getContext());
-        if (ime != null) ime.requestHideSelf(0);
+        ime.requestHideSelf(0);
         return true;
+    }
+
+    private InputMethodService resolveIme(Context context) {
+        InputMethodService direct = service(context);
+        if (direct != null) return direct;
+        InputMethodService cached = activeIme.get();
+        if (cached != null) return cached;
+        Context runtimeCtx = GboardFlagRuntimeContext.resolveContext();
+        return runtimeCtx instanceof InputMethodService ims ? ims : null;
     }
 
     /** Holder ids already known not to be the header, so touches skip the resource name lookup. */
@@ -1131,19 +1303,18 @@ final class GboardExtras {
             args[0] = mapped;
             return chain.proceed(args);
         });
-        // A hidden keyboard cannot still have Shift held down.
-        module.hook(imeMethod(loader, "onWindowHidden"), chain -> {
-            shiftHeld = false;
-            return chain.proceed();
-        });
         Method touch = ownDispatch(loader.loadClass(INPUT_VIEW));
         module.hook(touch, chain -> {
             MotionEvent e = (MotionEvent) chain.getArg(0);
-            if (shiftHeld && e != null && (e.getActionMasked() == MotionEvent.ACTION_DOWN
-                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+            int masked = e == null ? -1 : e.getActionMasked();
+            if (shiftHeld && (masked == MotionEvent.ACTION_DOWN || masked == MotionEvent.ACTION_CANCEL)) {
                 shiftHeld = false;
             }
-            return chain.proceed();
+            Object result = chain.proceed();
+            if (shiftHeld && masked == MotionEvent.ACTION_UP) {
+                shiftHeld = false;
+            }
+            return result;
         });
     }
 
@@ -1219,7 +1390,9 @@ final class GboardExtras {
             hardware = unique(event, f -> f.getType() == KeyEvent.class);
             intention = unique(entryType, f -> f.getType() == intentionType);
             payload = unique(entryType, f -> f.getType() == Object.class);
-            Object probe = entry.newInstance(0x5a17, null, null, 0x2b3c);
+            Object[] enumConstants = intentionType.getEnumConstants();
+            Object probeIntention = (enumConstants != null && enumConstants.length > 0) ? enumConstants[0] : null;
+            Object probe = entry.newInstance(0x5a17, probeIntention, null, 0x2b3c);
             code = unique(entryType, f -> f.getType() == int.class && f.getInt(probe) == 0x5a17);
             flags = unique(entryType, f -> f.getType() == int.class && f.getInt(probe) == 0x2b3c);
             Method found = null;

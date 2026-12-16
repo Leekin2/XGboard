@@ -5,7 +5,8 @@
     <string name="tab_settings">Ajustes</string>
     <string name="status_working">Funcionando</string>
     <string name="status_inactive">Inactivo</string>
-    <string name="status_version" formatted="true">Versión %1$s · API 102</string>
+    <string name="status_version" formatted="true">Versión %1$s · API %2$d</string>
+    <string name="status_version_plain" formatted="true">Versión %1$s</string>
     <string name="status_count" formatted="true">%1$d / %2$d funciones activas · Toca para abrir LSPosed</string>
     <string name="status_enable">Activa XGboard en LSPosed</string>
     <string name="no_lsposed">Sin conexión con LSPosed</string>
@@ -13,6 +14,8 @@
     <string name="reloaded">Gboard, portapapeles y conexión de dispositivos reiniciados</string>
     <string name="soft_rebooting">Reinicio suave en curso</string>
     <string name="lsposed_opening">Abriendo LSPosed</string>
+    <string name="lsposed_open_failed">No se pudo abrir LSPosed</string>
+    <string name="open_link_failed">No se pudo abrir el enlace</string>
     <string name="g_keyboard">Teclado</string>
     <string name="g_glass">Transparencia</string>
     <string name="g_clipboard">Portapapeles</string>
@@ -42,7 +45,7 @@
     <string name="open_lsposed">Abrir LSPosed</string>
     <string name="open_lsposed_summary">Ámbito: Gboard, framework del sistema, portapapeles y favoritos, conexión de dispositivos, Ajustes</string>
     <string name="about_summary">Módulo de Gboard para HyperOS</string>
-    <string name="opacity">Opacidad del fondo</string>
+    <string name="opacity">Transparencia del fondo</string>
     <string name="blur_strength">Intensidad del desenfoque</string>
     <string name="options">Opciones</string>
     <string name="on">Activado</string>
@@ -52,7 +55,7 @@
     <string name="t_sink">Bajar el teclado</string>
     <string name="s_sink">Quita el espacio inferior propio de Gboard para alinear el teclado con el de Xiaomi</string>
     <string name="t_kashi_bar">Barra de teclado avanzada</string>
-    <string name="s_kashi_bar">13 accesos para los botones de la barra, menú al mantener pulsado, barra y portapapeles del color del teclado, fijados, historial ilimitado</string>
+    <string name="s_kashi_bar">13 accesos para los botones de la barra, menú al mantener pulsado, barra y portapapeles del color del teclado, fijados, límite de historial ajustable</string>
     <string name="t_compact">Barra inferior delgada</string>
     <string name="s_compact">Reduce la barra inferior de Xiaomi de 55dp a 36dp y mantiene los botones</string>
     <string name="t_glass">Transparencia de cristal</string>
@@ -119,4 +122,7 @@
     <string name="wt_req_aicore">Las herramientas de escritura con IA requieren Android AICore. Instálalo para activarlas.</string>
     <string name="wt_download_gboard">Gboard Beta · Descargar ahora</string>
     <string name="wt_download_aicore">Android AICore · Descargar ahora</string>
+    <string name="wt_dismiss">Ocultar</string>
+    <string name="clipboard_limit_title">Límite del historial del portapapeles</string>
+    <string name="clipboard_limit_unlimited">Sin límite</string>
 </resources>
