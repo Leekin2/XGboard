@@ -184,6 +184,14 @@ final class GboardExtras {
                 flags.put(f, Boolean.TRUE);
             }
         }
+        if (on(Prefs.FOLDABLE_SPLIT)) {
+            // Gboard's DeviceModeModule rejects foldables whose unfolded aspect ratio exceeds 1.34
+            // (e.g. wide/tall foldables at ~1.41-1.60), falling back to phone mode without split layout.
+            flags.put("foldable_aspect_ratio_max", 1.65d);
+            // Lower the default 600dp split input area minimum so 540-610dp inner screens do not trip
+            // split_keyboard_not_enough_space once side padding is accounted for.
+            flags.put("split_keyboard_default_input_area_width_dp", 540L);
+        }
         String stamp = cacheStamp(app);
         try (DexKitHolder dexkit = new DexKitHolder(app.sourceDir)) {
             if (!flags.isEmpty()) {
@@ -295,11 +303,19 @@ final class GboardExtras {
             if (!(result instanceof Long)) return result;
             // Haptics: Gboard keeps intensity control off by asking for an impossible SDK (1024).
             if ("vibration_effect_min_sdk".equals(key)) return Long.valueOf(1024L).equals(result) ? forced : result;
+            // Foldable split: only lower a stricter minimum width, keeping any looser remote value.
+            if ("split_keyboard_default_input_area_width_dp".equals(key)) {
+                return ((Long) result) > ((Long) forced) ? forced : result;
+            }
             return forced;
         }
         if (forced instanceof Double) {
             // Writing tools: the output-language filter drops Turkish results; turn it off.
             if ("writing_tools_language_similarity_threshold".equals(key)) return result instanceof Double ? forced : result;
+            // Foldable split: only raise a stricter aspect ratio cap, keeping any looser remote value.
+            if ("foldable_aspect_ratio_max".equals(key)) {
+                return result instanceof Double d && d < (Double) forced ? forced : result;
+            }
             // Next-word threshold: only relax a stricter threshold, keeping any looser remote value.
             return result instanceof Double d && d > (Double) forced ? forced : result;
         }
