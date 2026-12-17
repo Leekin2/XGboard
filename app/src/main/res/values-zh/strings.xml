@@ -112,6 +112,8 @@
     <string name="s_translate_unlimit">移除 Gboard 翻译输入框的字符数上限</string>
     <string name="t_pixel_extras">额外 Pixel 键盘增强</string>
     <string name="s_pixel_extras">中英数字混输、标点空格优化、顶部工具栏自定义与语言排序</string>
+    <string name="t_pinyin_digit">拼音切数字原样上屏</string>
+    <string name="s_pinyin_digit">拼音打一半直接按数字或点 ?123 切数字面板时，原样上屏原始字母（如 x256），不再按首候选汉字上屏；点选候选词、空格、回车与英文输入不受影响</string>
     <string name="t_swipe_dismiss">下滑收起键盘</string>
     <string name="s_swipe_dismiss">在键盘上方的工具栏向下滑动即可收起键盘</string>
     <string name="t_shift_delete">Shift + 删除 向后删除</string>
