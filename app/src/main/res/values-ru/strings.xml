@@ -112,6 +112,8 @@
     <string name="s_translate_unlimit">Убирает ограничение символов в поле перевода Gboard</string>
     <string name="t_pixel_extras">Доп. настройки клавиатуры Pixel</string>
     <string name="s_pixel_extras">Смешанный ввод с цифрами, пробелы у знаков, настройка верхней панели и порядок языков</string>
+    <string name="t_pinyin_globe">Pinyin: буквы при нажатии глобуса</string>
+    <string name="s_pinyin_globe">Нажатие клавиши глобуса посреди Pinyin для смены языка или клавиатуры вводит исходные буквы вместо сброса или первого кандидата</string>
     <string name="t_swipe_dismiss">Закрытие свайпом вниз</string>
     <string name="s_swipe_dismiss">Смахните вниз по панели над клавиатурой, чтобы закрыть её</string>
     <string name="t_shift_delete">Удаление вперёд: Shift + Delete</string>
