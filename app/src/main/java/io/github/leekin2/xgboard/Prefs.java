@@ -8,6 +8,8 @@ public final class Prefs {
     public static final String GLASS_BLUR = "pref_frosted_glass_blur_radius_px";
     public static final String GLASS_THEME = "xgboard_glass_theme";
     public static final String COMPACT_BAR = "xgboard_compact_bar";
+    /** 消除底部挖孔/安全区导致的不可调底部死区（如折叠屏倒持场景）。 */
+    public static final String REMOVE_BOTTOM_CUTOUT = "xgboard_remove_bottom_cutout";
     /** Enhanced HyperOS bar functions (see KashiBridge). */
     public static final String KASHI_BAR = "xgboard_kashi_bar";
     public static final String BAR_GLASS = "xgboard_bar_glass";

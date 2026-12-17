@@ -58,6 +58,8 @@
     <string name="s_kashi_bar">13 действий для кнопок панели, меню по долгому нажатию, панель и буфер в цвет клавиатуры, закрепление, настраиваемый лимит истории</string>
     <string name="t_compact">Тонкая нижняя панель</string>
     <string name="s_compact">Уменьшает нижнюю панель Xiaomi с 55dp до 36dp, кнопки остаются</string>
+    <string name="t_remove_bottom_cutout">Убрать мёртвую зону нижнего выреза</string>
+    <string name="s_remove_bottom_cutout">Убирает нерегулируемый отступ нижнего выреза экрана (например, на перевёрнутых складных), чтобы клавиатура опускалась до нижней панели</string>
     <string name="t_glass">Стеклянная прозрачность</string>
     <string name="s_glass">Делает фон клавиатуры размытым и прозрачным, как матовое стекло HyperOS</string>
     <string name="t_bar_glass">Прозрачная нижняя панель</string>

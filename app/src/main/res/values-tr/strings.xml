@@ -58,6 +58,8 @@
     <string name="s_kashi_bar">Bar tuşlarına 13 kısayol, uzun basma menüsü, klavye renginde bar ve pano, sabitleme, ayarlanabilir geçmiş limiti</string>
     <string name="t_compact">İnce alt bar</string>
     <string name="s_compact">Xiaomi\'nin alt barını 55dp\'den 36dp\'ye indirir, tuşlar kalır</string>
+    <string name="t_remove_bottom_cutout">Alt çentik ölü bölgesini kaldır</string>
+    <string name="s_remove_bottom_cutout">Alt kamera deliği/güvenli alan boşluğunu kaldırır, klavye alt bar kenarına kadar uzatılabilir</string>
     <string name="t_glass">Cam şeffaflık</string>
     <string name="s_glass">Klavyenin arkasını HyperOS buzlu camı gibi bulanık ve şeffaf yapar</string>
     <string name="t_bar_glass">Şeffaf alt bar</string>

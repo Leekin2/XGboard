@@ -58,6 +58,8 @@
     <string name="s_kashi_bar">13 accesos para los botones de la barra, menú al mantener pulsado, barra y portapapeles del color del teclado, fijados, límite de historial ajustable</string>
     <string name="t_compact">Barra inferior delgada</string>
     <string name="s_compact">Reduce la barra inferior de Xiaomi de 55dp a 36dp y mantiene los botones</string>
+    <string name="t_remove_bottom_cutout">Eliminar zona muerta del recorte inferior</string>
+    <string name="s_remove_bottom_cutout">Quita el margen inferior reservado por el recorte de pantalla para ajustar el teclado hasta la barra inferior</string>
     <string name="t_glass">Transparencia de cristal</string>
     <string name="s_glass">Hace el fondo del teclado borroso y transparente como el cristal esmerilado de HyperOS</string>
     <string name="t_bar_glass">Barra inferior transparente</string>
