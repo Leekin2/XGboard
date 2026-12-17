@@ -72,6 +72,15 @@ final class XiaomiGlassHelper {
 
     private static volatile boolean sSystemBlurEnabled = true;
     private static volatile boolean sBlurListenerRegistered;
+    private static volatile boolean sPrefsListenerRegistered;
+
+    private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_LISTENER =
+            (sp, key) -> {
+                if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
+                        || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)) {
+                    refreshActivePopups();
+                }
+            };
 
     private XiaomiGlassHelper() { }
 
@@ -503,8 +512,10 @@ final class XiaomiGlassHelper {
             boolean allowSharedOemBackdrop,
             ClassLoader phraseCl) {
         int opacityPct = readOpacityPercent();
-        int tintColor = XiaomiHyperMaterial.computeBackdropTintColor(dark, opacityPct, sSystemBlurEnabled);
-        int strokeColor = XiaomiHyperMaterial.computeRimColor(dark, opacityPct, sSystemBlurEnabled);
+        int radiusPx = blurRadiusPx(surface.getContext());
+        boolean blurActive = sSystemBlurEnabled && radiusPx > 0 && !sBlurApiMissing;
+        int tintColor = XiaomiHyperMaterial.computeBackdropTintColor(dark, opacityPct, blurActive);
+        int strokeColor = XiaomiHyperMaterial.computeRimColor(dark, opacityPct, blurActive);
         float density = surface.getResources().getDisplayMetrics().density;
         int strokeW = bottomCornerPx > 0.0f ? Math.max(1, Math.round(density)) : 0;
         float[] radii = {
@@ -521,38 +532,48 @@ final class XiaomiGlassHelper {
 
         // Legacy OEM panel sharing if glass.dex fallback is active.
         if (allowSharedOemBackdrop && sSystemBlurEnabled && oemPanelCoversView(surface, phraseCl)) {
+            releaseExistingPopupBlur(surface);
             GradientDrawable tintOnly = buildTintDrawable(tintColor, radii, 0, 0);
             surface.setBackground(tintOnly);
             return;
         }
 
-        int radiusPx = blurRadiusPx(surface.getContext());
-        boolean blurActive = sSystemBlurEnabled && radiusPx > 0 && !sBlurApiMissing;
         Object root = getViewRootImpl(surface);
         if (root != null && blurActive) {
             Drawable currentBg = surface.getBackground();
             if (currentBg instanceof PopupGlassLayer existing && existing.sameRoot(root)) {
                 existing.update(tintColor, radiusPx, topCornerPx, bottomCornerPx,
-                        strokeW, strokeColor, surface.isShown());
+                        strokeW, strokeColor, true);
                 surface.invalidate();
                 return;
             }
             Drawable blur = createBackgroundBlurDrawable(
-                    root, radiusPx, topCornerPx, bottomCornerPx, surface.isShown());
+                    root, radiusPx, topCornerPx, bottomCornerPx, true);
             if (blur != null) {
+                releaseExistingPopupBlur(surface);
                 GradientDrawable tintOverlay = buildTintDrawable(
                         tintColor, radii, strokeW, strokeW > 0 ? strokeColor : 0);
                 PopupGlassLayer layer = new PopupGlassLayer(blur, tintOverlay, root, radiusPx);
                 surface.setBackground(layer);
+                surface.postOnAnimation(() -> {
+                    if (surface.isAttachedToWindow()) surface.invalidate();
+                });
                 return;
             }
         }
 
-        // Fallback before ViewRootImpl attaches or when system blur is disabled:
-        int baseColor = dark ? XiaomiEngineConfig.THEME_DARK_COLOR : XiaomiEngineConfig.THEME_LIGHT_COLOR;
-        int fallbackAlpha = sSystemBlurEnabled ? Math.max(Color.alpha(tintColor), 210) : 255;
-        int fallbackColor = (baseColor & 0x00FFFFFF) | (fallbackAlpha << 24);
+        // Fallback before ViewRootImpl attaches or when blur is off: preserve user opacityPercent.
+        releaseExistingPopupBlur(surface);
+        int fallbackColor = XiaomiHyperMaterial.computeBackdropTintColor(dark, opacityPct, false);
         surface.setBackground(buildTintDrawable(fallbackColor, radii, strokeW, strokeW > 0 ? strokeColor : 0));
+    }
+
+    private static void releaseExistingPopupBlur(View surface) {
+        if (surface == null) return;
+        if (surface.getBackground() instanceof PopupGlassLayer old) {
+            old.release();
+        }
+        XiaomiHyperMaterial.releaseSurfaceLayer(surface);
     }
 
     private static void ensureClipOutline(View view, float topCornerPx, float bottomCornerPx) {
@@ -757,7 +778,27 @@ final class XiaomiGlassHelper {
         } catch (Throwable ignored) { }
     }
 
+    private static void refreshActivePopups() {
+        MAIN.post(() -> {
+            ArrayList<View> copy;
+            synchronized (ACTIVE_POPUP_SURFACES) {
+                copy = new ArrayList<>(ACTIVE_POPUP_SURFACES);
+            }
+            for (View v : copy) {
+                if (v != null && v.isAttachedToWindow()) {
+                    refreshPopupSurface(v);
+                }
+            }
+        });
+    }
+
     private static void watchSystemBlur(Context ctx) {
+        if (!sPrefsListenerRegistered) {
+            sPrefsListenerRegistered = true;
+            try {
+                GlassPrefs.get().registerOnSharedPreferenceChangeListener(PREFS_LISTENER);
+            } catch (Throwable ignored) { }
+        }
         if (sBlurListenerRegistered || ctx == null || Build.VERSION.SDK_INT < 31) return;
         sBlurListenerRegistered = true;
         try {
@@ -767,17 +808,7 @@ final class XiaomiGlassHelper {
                 wm.addCrossWindowBlurEnabledListener(enabled -> {
                     if (sSystemBlurEnabled != enabled) {
                         sSystemBlurEnabled = enabled;
-                        MAIN.post(() -> {
-                            ArrayList<View> copy;
-                            synchronized (ACTIVE_POPUP_SURFACES) {
-                                copy = new ArrayList<>(ACTIVE_POPUP_SURFACES);
-                            }
-                            for (View v : copy) {
-                                if (v != null && v.isAttachedToWindow()) {
-                                    refreshPopupSurface(v);
-                                }
-                            }
-                        });
+                        refreshActivePopups();
                     }
                 });
             }

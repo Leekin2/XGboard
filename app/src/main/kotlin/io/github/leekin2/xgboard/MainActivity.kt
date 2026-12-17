@@ -23,9 +23,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,10 +80,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,18 +94,30 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowInsetsControllerCompat
@@ -145,7 +162,6 @@ import androidx.compose.material3.Switch as MSwitch
 import androidx.compose.material3.Text as MText
 import androidx.compose.material3.TextButton as MTextButton
 import top.yukonga.miuix.kmp.basic.Icon as XIcon
-import top.yukonga.miuix.kmp.basic.Slider as XSliderControl
 import top.yukonga.miuix.kmp.basic.Text as XText
 
 /** One switch: [group] is the remote preferences group its hook reads; [requires] folds it under that switch. */
@@ -951,28 +967,135 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun XSlider(icon: ImageVector, title: String, unit: String, value: Int, range: IntRange, enabled: Boolean,
                         onDone: (Int, () -> Unit) -> Unit) {
+        val minF = range.first.toFloat()
+        val maxF = range.last.toFloat()
+        val span = (maxF - minF).coerceAtLeast(0f)
         val clamped = value.coerceIn(range.first, range.last).toFloat()
-        var current by remember(clamped) { mutableStateOf(clamped) }
+        var current by remember { mutableFloatStateOf(clamped) }
+        var isDragging by remember { mutableStateOf(false) }
+        LaunchedEffect(clamped) {
+            if (!isDragging) current = clamped
+        }
+        val currentOnDone by rememberUpdatedState(onDone)
         val colors = MiuixTheme.colorScheme
         val titleColor = if (enabled) colors.onSurface else colors.disabledOnSurface
         val valueColor = if (enabled) colors.onSurfaceVariantSummary else colors.disabledOnSecondaryVariant
+        val trackBg = if (enabled) colors.sliderBackground else colors.disabledSecondary
+        val activeColor = if (enabled) colors.primary else colors.disabledPrimarySlider
+        val thumbColor = if (enabled) colors.onPrimary else colors.disabledOnPrimary
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val haptic = LocalHapticFeedback.current
+        val trackHeight = 28.dp
+        val trackRadiusPx = with(LocalDensity.current) { (trackHeight / 2).toPx() }
+        val thumbScale by animateFloatAsState(if (isDragging) 1.08f else 1f, label = "thumbScale")
+        val fraction = if (span > 0f) ((current - minF) / span).coerceIn(0f, 1f) else 0f
+
+        fun xToValue(x: Float, widthPx: Int): Float {
+            if (span <= 0f || widthPx <= 0) return minF
+            val r = trackRadiusPx.coerceAtMost(widthPx / 2f)
+            val usable = (widthPx - 2f * r).coerceAtLeast(1f)
+            val visual = ((x - r) / usable).coerceIn(0f, 1f)
+            val frac = if (isRtl) 1f - visual else visual
+            return (minF + frac * span).coerceIn(minF, maxF)
+        }
+
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 XRowIcon(icon, enabled)
                 XText(title, Modifier.weight(1f), color = titleColor, fontSize = 17.sp)
                 XText("${current.roundToInt()}$unit", color = valueColor, fontSize = 14.sp)
             }
-            Spacer(Modifier.height(6.dp))
-            XSliderControl(
-                value = current,
-                onValueChange = { current = it },
-                modifier = Modifier.padding(start = 40.dp),
-                enabled = enabled,
-                valueRange = range.first.toFloat()..range.last.toFloat(),
-                onValueChangeFinished = {
-                    onDone(current.roundToInt()) { current = clamped }
+            Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 40.dp)
+                    .height(36.dp)
+                    .semantics(mergeDescendants = true) {
+                        if (!enabled) disabled()
+                        progressBarRangeInfo = ProgressBarRangeInfo(current, minF..maxF)
+                        stateDescription = "${current.roundToInt()}$unit"
+                        setProgress { target ->
+                            if (!enabled) return@setProgress false
+                            val prev = current
+                            val nextInt = target.coerceIn(minF, maxF).roundToInt()
+                            current = nextInt.toFloat()
+                            currentOnDone(nextInt) { current = prev }
+                            true
+                        }
+                    }
+                    .pointerInput(enabled, range, isRtl, trackRadiusPx) {
+                        if (!enabled) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val startInt = current.roundToInt()
+                            isDragging = true
+                            var latest = xToValue(down.position.x, size.width)
+                            var lastHapticInt = startInt
+                            current = latest
+                            val downInt = latest.roundToInt()
+                            if (downInt != startInt && (downInt == range.first || downInt == range.last)) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                lastHapticInt = downInt
+                            }
+                            val pointerId = down.id
+                            var completed = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        completed = true
+                                        break
+                                    }
+                                    latest = xToValue(change.position.x, size.width)
+                                    current = latest
+                                    val curInt = latest.roundToInt()
+                                    if (curInt != lastHapticInt && (curInt == range.first || curInt == range.last)) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        lastHapticInt = curInt
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                isDragging = false
+                                val finalInt = latest.roundToInt()
+                                if (completed || finalInt != startInt) {
+                                    current = finalInt.toFloat()
+                                    currentOnDone(finalInt) { current = startInt.toFloat() }
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .clip(CircleShape)
+                        .background(trackBg)
+                ) {
+                    val r = size.height / 2f
+                    val usable = (size.width - 2f * r).coerceAtLeast(0f)
+                    val visual = if (isRtl) 1f - fraction else fraction
+                    val thumbX = r + visual * usable
+                    drawLine(
+                        color = activeColor,
+                        start = Offset(if (isRtl) size.width else 0f, r),
+                        end = Offset(thumbX, r),
+                        strokeWidth = size.height,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        color = thumbColor,
+                        radius = r * 0.72f * thumbScale,
+                        center = Offset(thumbX, r)
+                    )
                 }
-            )
+            }
         }
     }
 

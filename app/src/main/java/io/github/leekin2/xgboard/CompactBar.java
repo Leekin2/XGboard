@@ -136,6 +136,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
         void install(ClassLoader loader) throws Exception {
             compactDefault = compact;
+            ensurePrefsWatcher();
             SharedPreferences prefs = GlassPrefs.get();
             boolean compactNow = prefs.getBoolean(Prefs.COMPACT_BAR, compact);
             boolean barGlassNow = prefs.getBoolean(Prefs.GLASS, true)
@@ -840,6 +841,42 @@ final class CompactBar implements View.OnLayoutChangeListener {
     private static volatile Method createBlurMethod;
     private static volatile boolean systemBlur = true;
     private static volatile boolean blurWatched;
+    private static volatile boolean prefsWatched;
+
+    private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_LISTENER =
+            (sp, key) -> {
+                if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
+                        || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)
+                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)) {
+                    boolean compactChanged = key == null || Prefs.COMPACT_BAR.equals(key);
+                    refreshBar();
+                    if (compactChanged) {
+                        List<Map.Entry<ViewGroup, CompactBar>> entries;
+                        synchronized (ATTACHED) {
+                            entries = new java.util.ArrayList<>(ATTACHED.entrySet());
+                        }
+                        for (Map.Entry<ViewGroup, CompactBar> e : entries) {
+                            ViewGroup area = e.getKey();
+                            CompactBar cb = e.getValue();
+                            if (area != null && cb != null && area.isAttachedToWindow()) {
+                                area.post(() -> {
+                                    if (area.isAttachedToWindow()) {
+                                        try { cb.apply(area); } catch (Throwable ignored) { }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+            };
+
+    private static void ensurePrefsWatcher() {
+        if (prefsWatched) return;
+        prefsWatched = true;
+        try {
+            GlassPrefs.get().registerOnSharedPreferenceChangeListener(PREFS_LISTENER);
+        } catch (Throwable ignored) { }
+    }
 
     private static void syncBarEngine(
             boolean glassEnabled,
@@ -890,6 +927,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
     private static void glass(View bar) {
         if (bar == null || bar.getWidth() <= 0 || !bar.isAttachedToWindow()) return;
         lastGlassBar = new WeakReference<>(bar);
+        ensurePrefsWatcher();
         if (!hyperCallbackRegistered) {
             hyperCallbackRegistered = true;
             XiaomiHyperMaterial.setOnActivatedCallback(CompactBar::refreshHyperGlass);
@@ -982,32 +1020,26 @@ final class CompactBar implements View.OnLayoutChangeListener {
             return;
         }
 
-        if (blurBroken) {
-            if (bg instanceof GlassLayer layer) {
-                layer.release();
-            }
-            if (bg instanceof GlassLayer || bg instanceof MiGlassBarMarker || bg instanceof PanelColor) {
-                bar.setBackground(new ColorDrawable(color));
-            }
-            return;
-        }
-
         int blurStrength = Math.max(0, Math.min(100, parse(prefs.getString(Prefs.GLASS_BLUR, "20"), 20)));
         int opacityPct = Math.max(0, Math.min(100, prefs.getInt(Prefs.GLASS_OPACITY, 40)));
         int radius = XiaomiHyperMaterial.computeBlurRadiusPx(bar.getContext(), blurStrength);
-        int tint = XiaomiHyperMaterial.computeBackdropTintColor(night, opacityPct, systemBlur);
+        boolean blurOn = !blurBroken && radius > 0 && systemBlur;
+        int tint = XiaomiHyperMaterial.computeBackdropTintColor(night, opacityPct, blurOn);
 
-        if (bg instanceof GlassLayer layer && layer.sameRoot(currentRoot)) {
-            layer.update(color, tint, radius, radius > 0 && systemBlur && bar.isShown());
-            bar.invalidate();
-            return;
-        }
-
-        if (radius <= 0 || !systemBlur) {
+        if (blurBroken || !blurOn) {
             if (bg instanceof GlassLayer layer) {
                 layer.release();
             }
-            bar.setBackground(new ColorDrawable(tint));
+            if (!(bg instanceof ColorDrawable cd) || bg instanceof MiGlassBarMarker
+                    || bg instanceof PanelColor || cd.getColor() != tint) {
+                bar.setBackground(new ColorDrawable(tint));
+            }
+            return;
+        }
+
+        if (bg instanceof GlassLayer layer && layer.sameRoot(currentRoot)) {
+            layer.update(color, tint, radius, true);
+            bar.invalidate();
             return;
         }
 
@@ -1019,17 +1051,25 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 createBlurMethod = create;
             }
             Drawable blur = (Drawable) create.invoke(currentRoot);
-            if (blur == null) return;
+            if (blur == null) {
+                bar.setBackground(new ColorDrawable(
+                        XiaomiHyperMaterial.computeBackdropTintColor(night, opacityPct, false)));
+                return;
+            }
             ensureBlurMethods(blur);
             if (blurSetRadiusMethod != null) blurSetRadiusMethod.invoke(blur, radius);
-            boolean shown = bar.isShown();
-            if (blurSetVisibleMethod != null) blurSetVisibleMethod.invoke(blur, shown, false);
-            bar.setBackground(new GlassLayer(blur, tint, color, radius, shown, currentRoot));
+            if (blurSetVisibleMethod != null) blurSetVisibleMethod.invoke(blur, true, false);
+            bar.setBackground(new GlassLayer(blur, tint, color, radius, true, currentRoot));
+            bar.postOnAnimation(() -> {
+                if (bar.isAttachedToWindow()) bar.invalidate();
+            });
         } catch (Throwable failure) {
             if (failure instanceof NoSuchMethodException || failure instanceof NoSuchFieldException) {
                 blurBroken = true;
             }
             Log.w(XGboardModule.TAG, "bar glass unavailable: " + failure);
+            bar.setBackground(new ColorDrawable(
+                    XiaomiHyperMaterial.computeBackdropTintColor(night, opacityPct, false)));
         }
     }
 
@@ -1257,10 +1297,6 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 } finally {
                     canvas.restoreToCount(save);
                 }
-            }
-            if (!systemBlur || !canvas.isHardwareAccelerated()) {
-                int opaque = (color & 0x00ffffff) | 0xff000000;
-                if (tint.getColor() != opaque) tint.setColor(opaque);
             }
             tint.draw(canvas);
         }

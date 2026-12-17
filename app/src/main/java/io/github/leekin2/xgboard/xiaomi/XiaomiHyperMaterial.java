@@ -12,7 +12,6 @@ import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -20,13 +19,13 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -52,10 +51,10 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
  *
  * <p>Handles all keyboard layouts natively (docked with bar glass, docked with solid bar,
  * landscape / wrapped IME windows, floating, one-handed, and docked clipboard popups) using one
- * continuous {@link HyperMaterialBackdrop} view at index 0 of {@code decorView}. Prefers HyperOS's
- * native pass-through blur when whitelisted and falls back seamlessly to SurfaceFlinger's
- * cross-window {@code BackgroundBlurDrawable} with an airy, luminous two-stage frost veil and 22dp
- * top rim.
+ * continuous {@link HyperMaterialBackdrop} view at index 0 of {@code decorView}. Uses Android 12+
+ * SurfaceFlinger cross-window {@code BackgroundBlurDrawable} ({@code sf-cross-blur}) with an airy,
+ * luminous two-stage frost veil and 22dp top rim, always preserving user transparency even when
+ * blur is disabled.
  */
 public final class XiaomiHyperMaterial {
     public static final float TOP_CORNER_DP = 22.0f;
@@ -64,13 +63,7 @@ public final class XiaomiHyperMaterial {
     private static final String FLOATING_KEYBOARD_ROOT_TAG = ".keyboard-base-area";
     private static final String INPUT_VIEW_CLASS =
             "com.google.android.libraries.inputmethod.inputview.InputView";
-    private static final int WIN_TYPE_LIVE = 1;
-
-    // Luminous, airy HyperOS pass-blur blend colors & modes (lighter than legacy dark charcoal).
-    private static final int[] DARK_COLORS = {0x386E7B90, 0x52141820, 0x18B8CCEE};
-    private static final int[] DARK_MODES = {15, 3, 3};
-    private static final int[] LIGHT_COLORS = {0x3CFFFFFF, 0x48F6F9FD, 0x22C4CEDC};
-    private static final int[] LIGHT_MODES = {121, 3, 3};
+    private static final float FLOATING_BOTTOM_GAP_DP = 160.0f;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -89,28 +82,15 @@ public final class XiaomiHyperMaterial {
     private static volatile Runnable sOnActivatedCallback;
     private static volatile Boolean sLastDetectedDark;
     private static volatile boolean sLoggedBottomStrip;
-    private static volatile boolean sLoggedPassStatus;
 
     private static volatile boolean sHiddenApiReady;
-    private static volatile Boolean sPropSupported;
-    private static volatile int sOsVersion = -1;
-    private static volatile boolean sApiBroken;
     private static volatile boolean sCrossBlurApiMissing;
+    private static volatile int sBlurDrawFailures;
+    private static final int MAX_BLUR_DRAW_FAILURES = 3;
     private static volatile boolean sCrossWindowBlurEnabled = true;
     private static volatile boolean sBlurListenerRegistered;
     private static volatile boolean sPrefsListenerRegistered;
 
-    private static Method sSetPassWindowBlurEnabled;
-    private static Method sGetPassWindowBlurEnabled;
-    private static Method sIsPassWindowBlurWhitelisted;
-    private static Method sSetMiBlurWinType;
-    private static Method sSetMixEffectEnabled;
-    private static Method sSetMiBackgroundBlurMode;
-    private static Method sSetMiBackgroundBlurRadius;
-    private static Method sSetMiBackgroundBlurType;
-    private static Method sSetMiViewBlurMode;
-    private static Method sSetMiBackgroundBlendColors;
-    private static Method sClearMiBackgroundBlendColor;
     private static Method sGetViewRootImpl;
     private static volatile Method sCreateBlurDrawable;
     private static volatile Method sBlurSetRadius;
@@ -120,7 +100,7 @@ public final class XiaomiHyperMaterial {
 
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_LISTENER =
             (sp, key) -> {
-                if (Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
+                if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
                         || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)
                         || Prefs.GLASS_THEME.equals(key)) {
                     MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
@@ -150,28 +130,45 @@ public final class XiaomiHyperMaterial {
 
     /**
      * Computes the base glass tint color for {@code opacityPercent} in {@code [0..100]} (higher is
-     * more transparent). Default 40 gives ~36% alpha smoky cool dark frost ({@code #141820}) or
-     * ~46% alpha bright airy light frost ({@code #F6F9FD}). Returns solid theme color when system
-     * blur is unavailable so text behind the keyboard never bleeds through unblurred.
+     * more transparent). Always honors {@code opacityPercent} even when blur is disabled so the
+     * background transparency slider never collapses into an opaque solid fill:
+     * - With blur: default 40 gives ~36% alpha cool dark frost ({@code #141820}) or ~46% alpha
+     *   airy light frost ({@code #F6F9FD}); 100% is fully clear.
+     * - Without blur (slider=0 or system blur off): slightly stronger mid-range veil for key
+     *   legibility (~58% dark / ~64% light at 40%), still distinctly translucent at 73% (~26%/~29%)
+     *   and fully clear at 100%.
      */
     public static int computeBackdropTintColor(boolean dark, int opacityPercent, boolean blurEnabled) {
-        if (!blurEnabled) {
-            return dark ? XiaomiEngineConfig.THEME_DARK_COLOR : XiaomiEngineConfig.THEME_LIGHT_COLOR;
-        }
         int clamped = Math.max(0, Math.min(100, opacityPercent));
         int alpha;
         if (dark) {
-            if (clamped <= 40) {
-                alpha = Math.round(224.0f - (clamped / 40.0f) * 132.0f);
+            if (blurEnabled) {
+                if (clamped <= 40) {
+                    alpha = Math.round(224.0f - (clamped / 40.0f) * 132.0f);
+                } else {
+                    alpha = Math.round(92.0f * (100 - clamped) / 60.0f);
+                }
             } else {
-                alpha = Math.round(92.0f * (100 - clamped) / 60.0f);
+                if (clamped <= 40) {
+                    alpha = Math.round(242.0f - (clamped / 40.0f) * 94.0f);
+                } else {
+                    alpha = Math.round(148.0f * (100 - clamped) / 60.0f);
+                }
             }
             return (clampByte(alpha) << 24) | 0x00141820;
         } else {
-            if (clamped <= 40) {
-                alpha = Math.round(236.0f - (clamped / 40.0f) * 119.0f);
+            if (blurEnabled) {
+                if (clamped <= 40) {
+                    alpha = Math.round(236.0f - (clamped / 40.0f) * 119.0f);
+                } else {
+                    alpha = Math.round(117.0f * (100 - clamped) / 60.0f);
+                }
             } else {
-                alpha = Math.round(117.0f * (100 - clamped) / 60.0f);
+                if (clamped <= 40) {
+                    alpha = Math.round(246.0f - (clamped / 40.0f) * 82.0f);
+                } else {
+                    alpha = Math.round(164.0f * (100 - clamped) / 60.0f);
+                }
             }
             return (clampByte(alpha) << 24) | 0x00F6F9FD;
         }
@@ -179,8 +176,7 @@ public final class XiaomiHyperMaterial {
 
     /** Top color of the luminous frost vertical gradient spanning keyboard + bottom bar. */
     public static int computeFrostTopColor(boolean dark, int opacityPercent, boolean blurEnabled) {
-        if (!blurEnabled) return 0;
-        float scale = frostGradientScale(opacityPercent);
+        float scale = frostGradientScale(opacityPercent) * (blurEnabled ? 1.0f : 0.55f);
         if (scale <= 0.0f) return 0;
         int baseAlpha = dark ? 0x22 : 0x3C;
         return (clampByte(Math.round(baseAlpha * scale)) << 24) | 0x00FFFFFF;
@@ -188,8 +184,7 @@ public final class XiaomiHyperMaterial {
 
     /** Body/bottom color of the luminous frost vertical gradient spanning keyboard + bottom bar. */
     public static int computeFrostBottomColor(boolean dark, int opacityPercent, boolean blurEnabled) {
-        if (!blurEnabled) return 0;
-        float scale = frostGradientScale(opacityPercent);
+        float scale = frostGradientScale(opacityPercent) * (blurEnabled ? 1.0f : 0.55f);
         if (scale <= 0.0f) return 0;
         int baseAlpha = dark ? 0x0C : 0x16;
         return (clampByte(Math.round(baseAlpha * scale)) << 24) | 0x00FFFFFF;
@@ -197,12 +192,9 @@ public final class XiaomiHyperMaterial {
 
     /** Luminous 1dp specular rim color along the rounded glass edge. */
     public static int computeRimColor(boolean dark, int opacityPercent, boolean blurEnabled) {
-        if (!blurEnabled) {
-            return dark ? 0x20FFFFFF : 0x20000000;
-        }
         int clamped = Math.max(0, Math.min(100, opacityPercent));
         float scale = clamped <= 90 ? 1.0f : (100 - clamped) / 10.0f;
-        int baseAlpha = dark ? 0x44 : 0x9E;
+        int baseAlpha = blurEnabled ? (dark ? 0x44 : 0x9E) : (dark ? 0x36 : 0x7A);
         return (clampByte(Math.round(baseAlpha * scale)) << 24) | 0x00FFFFFF;
     }
 
@@ -222,11 +214,9 @@ public final class XiaomiHyperMaterial {
         sOnActivatedCallback = callback;
     }
 
-    /** True when the device supports either HyperOS native blur or Android 12+ SurfaceFlinger blur. */
+    /** True when the device supports Android 12+ SurfaceFlinger cross-window blur. */
     public static boolean isSupported(Context context) {
-        if (Build.VERSION.SDK_INT < 31) return false;
-        boolean nativeOk = !sApiBroken && isBlurPropSupported() && osVersionCode() >= 2 && ensureMethods();
-        return nativeOk || !sCrossBlurApiMissing;
+        return Build.VERSION.SDK_INT >= 31 && !sCrossBlurApiMissing;
     }
 
     /** True when system-level cross-window blur is currently permitted (not disabled by battery saver). */
@@ -404,6 +394,7 @@ public final class XiaomiHyperMaterial {
     }
 
     private static final WeakHashMap<Window, Boolean> EXCLUDED_WINDOWS = new WeakHashMap<>();
+    private static final WeakHashMap<Window, Boolean> FAILED_WINDOWS = new WeakHashMap<>();
 
     private static void markExcluded(Window window, boolean excluded) {
         synchronized (EXCLUDED_WINDOWS) {
@@ -418,6 +409,20 @@ public final class XiaomiHyperMaterial {
         }
     }
 
+    private static void markFailedWindow(Window window) {
+        if (window == null) return;
+        synchronized (FAILED_WINDOWS) {
+            FAILED_WINDOWS.put(window, Boolean.TRUE);
+        }
+    }
+
+    private static boolean isFailedWindow(Window window) {
+        if (window == null) return false;
+        synchronized (FAILED_WINDOWS) {
+            return Boolean.TRUE.equals(FAILED_WINDOWS.get(window));
+        }
+    }
+
     // ---- Core IME Window Sync ----
 
     private static boolean sync(
@@ -427,7 +432,7 @@ public final class XiaomiHyperMaterial {
 
         SharedPreferences prefs = GlassPrefs.get();
         boolean glassOn = prefs == null || prefs.getBoolean(Prefs.GLASS, true);
-        if (!glassOn || !isSupported(ime)) {
+        if (!glassOn || !isSupported(ime) || isFailedWindow(window)) {
             deactivate(window);
             return false;
         }
@@ -474,7 +479,7 @@ public final class XiaomiHyperMaterial {
         SharedPreferences prefs = GlassPrefs.get();
         boolean glassOn = prefs == null || prefs.getBoolean(Prefs.GLASS, true);
         boolean barGlassOn = prefs == null || prefs.getBoolean(Prefs.BAR_GLASS, true);
-        if (!glassOn || !isSupported(ime)) {
+        if (!glassOn || !isSupported(ime) || isFailedWindow(window)) {
             deactivate(window);
             return false;
         }
@@ -534,7 +539,7 @@ public final class XiaomiHyperMaterial {
             }
 
             boolean floatingOrOneHanded = (kbW < decorW - 16)
-                    || (kbBottom < decorH - Math.round(96.0f * density));
+                    || (kbBottom < decorH - Math.round(FLOATING_BOTTOM_GAP_DP * density));
 
             if (floatingOrOneHanded) {
                 docked = false;
@@ -597,7 +602,7 @@ public final class XiaomiHyperMaterial {
         int blurStrength = readBlurStrength(prefs);
         int opacityPct = readOpacityPercent(prefs);
         int radiusPx = computeBlurRadiusPx(decor.getContext(), blurStrength);
-        boolean blurNow = sCrossWindowBlurEnabled && isXiaomiBlurSettingEnabled(ime) && radiusPx > 0;
+        boolean blurNow = sCrossWindowBlurEnabled && radiusPx > 0;
 
         HyperMaterialBackdrop backdrop = s.backdrop;
         boolean newlyCreated = false;
@@ -650,6 +655,9 @@ public final class XiaomiHyperMaterial {
                 || s.lastOpacityPct != opacityPct || s.lastBlurEnabled != blurNow
                 || s.lastDocked != docked;
         if (needMaterial) {
+            boolean stateChanged = !s.everApplied || s.lastDark != dark
+                    || s.lastRadiusPx != radiusPx || s.lastOpacityPct != opacityPct
+                    || s.lastBlurEnabled != blurNow || s.coversBottomBar != coversBar;
             boolean applied = applyBackdropMaterial(
                     backdrop, dark, radiusPx, opacityPct, cornerPx, docked, blurNow, s);
             if (!applied) {
@@ -658,10 +666,7 @@ public final class XiaomiHyperMaterial {
                     s.scheduleDeferredSync(backdrop);
                     return !s.failed;
                 }
-                s.failed = true;
-                Runnable fb = s.fallbackRef != null ? s.fallbackRef.get() : null;
-                deactivate(window);
-                if (fb != null) fb.run();
+                triggerSessionFallback(s, window, "backdrop material unavailable", false);
                 return false;
             }
             s.lastDark = dark;
@@ -669,18 +674,27 @@ public final class XiaomiHyperMaterial {
             s.lastOpacityPct = opacityPct;
             s.lastBlurEnabled = blurNow;
             s.lastDocked = docked;
-            if (!s.everApplied) {
+            if (stateChanged) {
                 s.everApplied = true;
+                int tintHex = computeBackdropTintColor(dark, opacityPct, blurNow);
                 Log.i(XiaomiEngineConfig.TAG,
-                        "hyper material active: mode=" + (s.passBlurActive ? "mi-pass-blur" : "sf-cross-blur")
-                                + ", dark=" + dark + ", rect=" + targetLeft + "," + targetTop
+                        "hyper material active: mode=sf-cross-blur, dark=" + dark
+                                + ", wmBlur=" + sCrossWindowBlurEnabled
+                                + ", rect=" + targetLeft + "," + targetTop
                                 + " " + targetW + "x" + targetH + ", r=" + radiusPx
-                                + ", opacity=" + opacityPct + ", barGlass=" + barGlassOn);
+                                + ", opacity=" + opacityPct
+                                + ", tint=#" + Integer.toHexString(tintHex)
+                                + ", barGlass=" + barGlassOn + ", coversBar=" + coversBar);
             }
         }
 
-        // Remove forced Android navigation bar scrim & clear opaque keyboard container surfaces.
+        // Ensure translucent IME window format, clear legacy FLAG_BLUR_BEHIND, and clear opaque surfaces.
         try {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            WindowManager.LayoutParams attrs = window.getAttributes();
+            if (attrs != null && attrs.format == PixelFormat.OPAQUE) {
+                window.setFormat(PixelFormat.TRANSLUCENT);
+            }
             if (!(window.getDecorView().getBackground() instanceof ColorDrawable cd && cd.getColor() == 0)) {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             }
@@ -729,6 +743,29 @@ public final class XiaomiHyperMaterial {
         }
     }
 
+    private static void triggerSessionFallback(
+            Session s, Window window, String reason, boolean drawFailure) {
+        if (s == null || s.failed) return;
+        s.failed = true;
+        if (drawFailure) {
+            int failures = ++sBlurDrawFailures;
+            if (failures >= MAX_BLUR_DRAW_FAILURES) {
+                sCrossBlurApiMissing = true;
+            }
+        }
+        markFailedWindow(window);
+        Log.w(XiaomiEngineConfig.TAG, "hyper material fallback (" + reason + "); delegating to legacy runtime");
+        Runnable fb = s.fallbackRef != null ? s.fallbackRef.get() : null;
+        if (window != null) {
+            deactivate(window);
+        } else {
+            s.dispose();
+        }
+        if (fb != null) {
+            try { fb.run(); } catch (Throwable ignored) { }
+        }
+    }
+
     private static boolean applyBackdropMaterial(
             HyperMaterialBackdrop backdrop,
             boolean dark,
@@ -738,18 +775,8 @@ public final class XiaomiHyperMaterial {
             boolean docked,
             boolean blurEnabled,
             Session session) {
-        // 1. Try HyperOS native pass-through blur when blur is enabled and whitelisted.
-        if (blurEnabled && tryNativePassBlur(backdrop, dark, radiusPx, opacityPct, session)) {
-            backdrop.setCrossBlurLayer(null);
-            session.needsReattach = false;
-            return true;
-        }
-        clearNativeMaterial(backdrop);
-        session.passBlurActive = false;
-
-        // 2. SurfaceFlinger cross-window GPU blur (BackgroundBlurDrawable) + airy luminous frost
-        //    gradient + 22dp specular rim. When blur is disabled (slider=0 or battery saver),
-        //    renders clean translucent or solid fallback without calling BackgroundBlurDrawable.
+        // SurfaceFlinger cross-window GPU blur (BackgroundBlurDrawable) + airy luminous frost
+        // gradient + 22dp specular rim. Always honors opacityPct even when blur is disabled.
         Object root = getViewRootImpl(backdrop);
         if (root == null) {
             session.needsReattach = true;
@@ -757,133 +784,79 @@ public final class XiaomiHyperMaterial {
         }
         session.needsReattach = false;
 
-        boolean systemBlurPermitted = sCrossWindowBlurEnabled
-                && isXiaomiBlurSettingEnabled(backdrop.getContext());
-        int tintColor = computeBackdropTintColor(dark, opacityPct, systemBlurPermitted);
+        int tintColor = computeBackdropTintColor(dark, opacityPct, blurEnabled);
         int frostTop = computeFrostTopColor(dark, opacityPct, blurEnabled);
         int frostBottom = computeFrostBottomColor(dark, opacityPct, blurEnabled);
         int rimColor = computeRimColor(dark, opacityPct, blurEnabled);
         float strokePx = Math.max(1.0f, backdrop.getResources().getDisplayMetrics().density);
         float bottomCorner = docked ? 0.0f : cornerPx;
+        Runnable onDrawFailure = buildBlurFailureHandler(session);
 
         BackdropGlassLayer existing = backdrop.crossBlurLayer;
-        FrameLayout decor = session.decor();
-        boolean intendedVisible = decor == null || decor.isShown();
         if (existing != null && existing.sameRoot(root) && existing.docked == docked) {
             if (blurEnabled && existing.sfBlur == null && !sCrossBlurApiMissing) {
                 Drawable sfBlur = createBackgroundBlurDrawable(
-                        root, radiusPx, cornerPx, bottomCorner, intendedVisible);
+                        root, radiusPx, cornerPx, bottomCorner, true);
                 if (sfBlur != null) {
                     BackdropGlassLayer layer = new BackdropGlassLayer(
                             sfBlur, root, radiusPx, tintColor, frostTop, frostBottom,
-                            rimColor, cornerPx, strokePx, docked, true);
+                            rimColor, cornerPx, strokePx, docked, true, onDrawFailure);
                     backdrop.setCrossBlurLayer(layer);
                     backdrop.invalidate();
+                    scheduleBlurCommitRedraw(backdrop);
                     return true;
                 }
+                return false;
             }
+            boolean reEnabled = !existing.isBlurActive() && blurEnabled;
             existing.update(radiusPx, tintColor, frostTop, frostBottom, rimColor,
-                    cornerPx, strokePx, blurEnabled && intendedVisible);
+                    cornerPx, strokePx, blurEnabled);
             backdrop.invalidate();
+            if (reEnabled) {
+                scheduleBlurCommitRedraw(backdrop);
+            }
             return true;
         }
 
         Drawable sfBlur = null;
         if (blurEnabled) {
             sfBlur = createBackgroundBlurDrawable(
-                    root, radiusPx, cornerPx, bottomCorner, intendedVisible);
-            if (sfBlur == null && !sCrossBlurApiMissing) {
+                    root, radiusPx, cornerPx, bottomCorner, true);
+            if (sfBlur == null) {
                 return false;
             }
         }
         BackdropGlassLayer layer = new BackdropGlassLayer(
                 sfBlur, root, radiusPx, tintColor, frostTop, frostBottom,
-                rimColor, cornerPx, strokePx, docked, blurEnabled && sfBlur != null);
+                rimColor, cornerPx, strokePx, docked, blurEnabled && sfBlur != null, onDrawFailure);
         backdrop.setCrossBlurLayer(layer);
         backdrop.invalidate();
+        if (sfBlur != null) {
+            scheduleBlurCommitRedraw(backdrop);
+        }
         return true;
     }
 
-    private static boolean tryNativePassBlur(
-            View view,
-            boolean dark,
-            int radiusPx,
-            int opacityPct,
-            Session session) {
-        if (radiusPx <= 0 || !isBlurPropSupported() || osVersionCode() < 2
-                || !ensureMethods() || sSetPassWindowBlurEnabled == null) {
-            return false;
-        }
-        try {
-            // HyperOS 3/4 contract: setMiBlurWinType(1) MUST precede setPassWindowBlurEnabled(true).
-            if (sSetMiBlurWinType != null) {
-                callInt(sSetMiBlurWinType, view, WIN_TYPE_LIVE);
-            }
-            boolean passOk = false;
-            try {
-                Object res = sSetPassWindowBlurEnabled.invoke(view, Boolean.TRUE);
-                if (Boolean.TRUE.equals(res)) {
-                    passOk = true;
-                } else if (res == null && sGetPassWindowBlurEnabled != null) {
-                    // Some HyperOS builds declare setPassWindowBlurEnabled as void; verify via getter.
-                    passOk = Boolean.TRUE.equals(sGetPassWindowBlurEnabled.invoke(view));
-                }
-            } catch (Throwable ignored) { }
-
-            if (passOk && sGetPassWindowBlurEnabled != null) {
-                try {
-                    passOk = Boolean.TRUE.equals(sGetPassWindowBlurEnabled.invoke(view));
-                } catch (Throwable ignored) { }
-            }
-
-            if (!sLoggedPassStatus) {
-                sLoggedPassStatus = true;
-                boolean whitelisted = false;
-                if (sIsPassWindowBlurWhitelisted != null) {
-                    try {
-                        whitelisted = Boolean.TRUE.equals(sIsPassWindowBlurWhitelisted.invoke(
-                                view, view.getContext().getPackageName()));
-                    } catch (Throwable ignored) { }
-                }
-                Log.i(XiaomiEngineConfig.TAG,
-                        "hyper material probe: passOk=" + passOk + ", whitelisted=" + whitelisted
-                                + ", os=" + osVersionCode());
-            }
-            if (!passOk) {
-                return false;
-            }
-            if (session != null) {
-                session.passBlurActive = true;
-            }
-            if (sSetMixEffectEnabled != null) {
-                try { sSetMixEffectEnabled.invoke(view, Boolean.FALSE); } catch (Throwable ignored) { }
-            }
-            boolean modeOk = callInt(sSetMiBackgroundBlurMode, view, 1);
-            boolean radOk = callInt(sSetMiBackgroundBlurRadius, view, radiusPx);
-            boolean viewOk = callInt(sSetMiViewBlurMode, view, 1);
-            if (!modeOk || !radOk || !viewOk) {
-                return false;
-            }
-            ArrayList<Point> points = buildBlendPoints(dark, opacityPct);
-            sSetMiBackgroundBlendColors.invoke(view, points);
-            if (sSetMiBackgroundBlurType != null) {
-                callInt(sSetMiBackgroundBlurType, view, 0);
-            }
-            view.invalidate();
-            return true;
-        } catch (Throwable t) {
-            Log.w(XiaomiEngineConfig.TAG, "hyper pass blur failed: " + t);
-            return false;
-        }
+    private static Runnable buildBlurFailureHandler(Session session) {
+        if (session == null) return null;
+        WeakReference<Session> sessionRef = new WeakReference<>(session);
+        return () -> MAIN.post(() -> {
+            Session s = sessionRef.get();
+            if (s == null || s.failed) return;
+            Window w = s.windowRef.get();
+            triggerSessionFallback(s, w, "sfBlur.draw threw exception", true);
+        });
     }
 
-    private static void clearNativeMaterial(View view) {
-        if (view == null || sApiBroken || sSetMiViewBlurMode == null) return;
-        try { callInt(sSetMiViewBlurMode, view, 0); } catch (Throwable ignored) { }
-        try { callInt(sSetMiBackgroundBlurMode, view, 0); } catch (Throwable ignored) { }
-        try { if (sSetMiBackgroundBlurType != null) callInt(sSetMiBackgroundBlurType, view, 0); } catch (Throwable ignored) { }
-        try { if (sClearMiBackgroundBlendColor != null) sClearMiBackgroundBlendColor.invoke(view); } catch (Throwable ignored) { }
-        try { if (sSetPassWindowBlurEnabled != null) sSetPassWindowBlurEnabled.invoke(view, Boolean.FALSE); } catch (Throwable ignored) { }
+    private static void scheduleBlurCommitRedraw(View view) {
+        if (view == null || !view.isAttachedToWindow()) return;
+        try {
+            view.postOnAnimation(() -> {
+                if (view.isAttachedToWindow()) {
+                    view.invalidate();
+                }
+            });
+        } catch (Throwable ignored) { }
     }
 
     // ---- Popup Surface HyperMaterial (Clipboard / Switcher / Picker) ----
@@ -909,7 +882,7 @@ public final class XiaomiHyperMaterial {
 
         boolean docked = bottomCornerPx <= 0.0f;
         if (docked && isAnyActive() && (prefs == null || prefs.getBoolean(Prefs.BAR_GLASS, true))) {
-            clearNativeMaterial(surface);
+            releaseSurfaceLayer(surface);
             surface.setBackground(new ColorDrawable(Color.TRANSPARENT));
             bindDockedPopup(surface);
             if (POPUP_HYPER_VIEWS.add(surface)) {
@@ -918,22 +891,9 @@ public final class XiaomiHyperMaterial {
             return true;
         }
 
-        if (blurEnabled && tryNativePassBlur(surface, dark, radiusPx, opacityPct, null)) {
-            int rimColor = computeRimColor(dark, opacityPct, true);
-            int strokePx = Math.max(1, Math.round(density));
-            surface.setBackground(docked
-                    ? new TopRimDrawable(topCornerPx, rimColor, strokePx)
-                    : new FullRimDrawable(topCornerPx, rimColor, strokePx));
-            if (POPUP_HYPER_VIEWS.add(surface)) {
-                Log.i(XiaomiEngineConfig.TAG,
-                        "popup glass mode: hyper-pass-blur (radius=" + radiusPx + ", dark=" + dark + ")");
-            }
-            return true;
-        }
-
         Object root = getViewRootImpl(surface);
         if (root == null) return false;
-        int tintColor = computeBackdropTintColor(dark, opacityPct, sCrossWindowBlurEnabled);
+        int tintColor = computeBackdropTintColor(dark, opacityPct, blurEnabled);
         int frostTop = computeFrostTopColor(dark, opacityPct, blurEnabled);
         int frostBottom = computeFrostBottomColor(dark, opacityPct, blurEnabled);
         int rimColor = computeRimColor(dark, opacityPct, blurEnabled);
@@ -941,20 +901,41 @@ public final class XiaomiHyperMaterial {
 
         Drawable bg = surface.getBackground();
         if (bg instanceof BackdropGlassLayer existing && existing.sameRoot(root) && existing.docked == docked) {
+            if (blurEnabled && existing.sfBlur == null && !sCrossBlurApiMissing) {
+                Drawable sfBlur = createBackgroundBlurDrawable(
+                        root, radiusPx, topCornerPx, bottomCornerPx, true);
+                if (sfBlur != null) {
+                    existing.release();
+                    surface.setBackground(new BackdropGlassLayer(
+                            sfBlur, root, radiusPx, tintColor, frostTop, frostBottom,
+                            rimColor, topCornerPx, strokePx, docked, true, null));
+                    surface.invalidate();
+                    scheduleBlurCommitRedraw(surface);
+                    return true;
+                }
+            }
+            boolean reEnabled = !existing.isBlurActive() && blurEnabled;
             existing.update(radiusPx, tintColor, frostTop, frostBottom, rimColor,
-                    topCornerPx, strokePx, blurEnabled && surface.isShown());
+                    topCornerPx, strokePx, blurEnabled);
             surface.invalidate();
+            if (reEnabled) {
+                scheduleBlurCommitRedraw(surface);
+            }
             return true;
         }
 
         Drawable sfBlur = blurEnabled
-                ? createBackgroundBlurDrawable(root, radiusPx, topCornerPx, bottomCornerPx, surface.isShown())
+                ? createBackgroundBlurDrawable(root, radiusPx, topCornerPx, bottomCornerPx, true)
                 : null;
         if (blurEnabled && sfBlur == null && !sCrossBlurApiMissing) return false;
 
+        releaseSurfaceLayer(surface);
         surface.setBackground(new BackdropGlassLayer(
                 sfBlur, root, radiusPx, tintColor, frostTop, frostBottom,
-                rimColor, topCornerPx, strokePx, docked, blurEnabled && sfBlur != null));
+                rimColor, topCornerPx, strokePx, docked, blurEnabled && sfBlur != null, null));
+        if (sfBlur != null) {
+            scheduleBlurCommitRedraw(surface);
+        }
         if (POPUP_HYPER_VIEWS.add(surface)) {
             Log.i(XiaomiEngineConfig.TAG,
                     "popup glass mode: hyper-sf-blur (radius=" + radiusPx + ", dark=" + dark + ")");
@@ -1010,6 +991,14 @@ public final class XiaomiHyperMaterial {
         }
     }
 
+    static void releaseSurfaceLayer(View surface) {
+        if (surface == null) return;
+        Drawable bg = surface.getBackground();
+        if (bg instanceof BackdropGlassLayer layer) {
+            layer.release();
+        }
+    }
+
     static void clearPopupMaterial(View surface) {
         if (surface == null) return;
         detachDockedListeners(surface);
@@ -1018,13 +1007,8 @@ public final class XiaomiHyperMaterial {
             sDockedPopupRef = null;
             MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
         }
-        Drawable bg = surface.getBackground();
-        if (bg instanceof BackdropGlassLayer layer) {
-            layer.release();
-        }
-        if (POPUP_HYPER_VIEWS.remove(surface)) {
-            clearNativeMaterial(surface);
-        }
+        releaseSurfaceLayer(surface);
+        POPUP_HYPER_VIEWS.remove(surface);
     }
 
     private static void refreshAllSessions() {
@@ -1081,6 +1065,11 @@ public final class XiaomiHyperMaterial {
     }
 
     private static Integer resolveDrawableSolidColor(Drawable raw) {
+        return resolveDrawableSolidColor(raw, 0);
+    }
+
+    private static Integer resolveDrawableSolidColor(Drawable raw, int depth) {
+        if (raw == null || depth > 16) return null;
         Drawable d = unwrapSurfaceDrawable(raw);
         if (d == null) return null;
         synchronized (SAVED_SURFACE_COLORS) {
@@ -1088,6 +1077,15 @@ public final class XiaomiHyperMaterial {
             if (cached != null) return cached;
         }
         Integer extracted = extractSolidColor(d);
+        if (extracted == null && d instanceof LayerDrawable ld && !(d instanceof RippleDrawable)) {
+            int n = ld.getNumberOfLayers();
+            for (int i = 0; i < n && extracted == null; i++) {
+                Drawable child = ld.getDrawable(i);
+                if (child != null && child != d) {
+                    extracted = resolveDrawableSolidColor(child, depth + 1);
+                }
+            }
+        }
         if (extracted != null) {
             synchronized (SAVED_SURFACE_COLORS) {
                 SAVED_SURFACE_COLORS.put(d, extracted);
@@ -1129,13 +1127,15 @@ public final class XiaomiHyperMaterial {
 
     private static boolean isThemeSurfaceTag(String tag) {
         if (isKeytopTag(tag)) return false;
-        return FLOATING_KEYBOARD_ROOT_TAG.equals(tag)
-                || KEYBOARD_ROOT_TAG.equals(tag)
+        return tag.contains(FLOATING_KEYBOARD_ROOT_TAG)
                 || tag.contains(".keyboard-header-area")
                 || tag.contains(".keyboard-body-area")
                 || tag.startsWith(".candidates-area")
                 || tag.contains(".keyboard-footer-area")
-                || tag.startsWith(".navbar");
+                || tag.startsWith(".navbar")
+                || tag.contains(".keyboard-background")
+                || tag.contains(".keyboard-separator")
+                || tag.contains(".keyboard-top-separator");
     }
 
     private static boolean isUnsupportedAlphaDrawable(Drawable d) {
@@ -1244,48 +1244,12 @@ public final class XiaomiHyperMaterial {
         if (tag instanceof String s && isThemeSurfaceTag(s)) {
             Drawable rawBg = view.getBackground();
             if (rawBg != null) {
-                Drawable bg = unwrapSurfaceDrawable(rawBg);
-                if (bg != null && !isUnsupportedAlphaDrawable(bg)) {
-                    // Snapshot real color BEFORE zeroing alpha for authoritative theme detection.
-                    resolveDrawableSolidColor(rawBg);
-                    int currentAlpha = readDrawableAlpha(bg);
-                    boolean alreadySaved;
-                    synchronized (SAVED_SURFACE_ALPHAS) {
-                        alreadySaved = SAVED_SURFACE_ALPHAS.containsKey(bg);
-                    }
-                    if (currentAlpha != 0) {
-                        try {
-                            Drawable target = alreadySaved ? bg : bg.mutate();
-                            synchronized (SAVED_SURFACE_ALPHAS) {
-                                if (!SAVED_SURFACE_ALPHAS.containsKey(target)) {
-                                    SAVED_SURFACE_ALPHAS.put(target, currentAlpha);
-                                }
-                            }
-                            setDrawableAlpha(target, 0);
-                            view.invalidate();
-                        } catch (Throwable ignored) { }
-                    } else if (!alreadySaved) {
-                        synchronized (SAVED_SURFACE_ALPHAS) {
-                            SAVED_SURFACE_ALPHAS.put(bg, currentAlpha);
-                        }
-                    }
-                }
-                // Only touch rawBg if it is NOT a DrawableWrapper and NOT TranslucentKeytopDrawable
-                // (setting alpha on the unwrapped inner drawable already makes DrawableWrapper clear).
-                if (rawBg != bg && !(rawBg instanceof DrawableWrapper)
-                        && !isUnsupportedAlphaDrawable(rawBg)) {
-                    int rawAlpha = readDrawableAlpha(rawBg);
-                    if (rawAlpha != 0) {
-                        try {
-                            Drawable targetRaw = rawBg.mutate();
-                            synchronized (SAVED_SURFACE_ALPHAS) {
-                                if (!SAVED_SURFACE_ALPHAS.containsKey(targetRaw)) {
-                                    SAVED_SURFACE_ALPHAS.put(targetRaw, rawAlpha);
-                                }
-                            }
-                            setDrawableAlpha(targetRaw, 0);
-                        } catch (Throwable ignored) { }
-                    }
+                // Snapshot real color BEFORE zeroing alpha for authoritative theme detection.
+                resolveDrawableSolidColor(rawBg);
+                boolean[] changed = {false};
+                zeroSurfaceDrawable(view, rawBg, true, 0, changed);
+                if (changed[0]) {
+                    view.invalidate();
                 }
             }
         }
@@ -1294,6 +1258,111 @@ public final class XiaomiHyperMaterial {
                 zeroSurfaceTree(vg.getChildAt(i), backdrop, depth + 1);
             }
         }
+    }
+
+    /**
+     * Safely zeros alpha on theme surface drawables, recursively traversing {@link DrawableWrapper},
+     * {@link RippleDrawable}, {@link StateListDrawable}, and {@link LayerDrawable} (mutating layer
+     * containers and re-binding mutated child drawables) while never calling {@code setAlpha()} on
+     * {@code TranslucentKeytopDrawable} or {@code DrawableWrapper}.
+     */
+    private static Drawable zeroSurfaceDrawable(
+            View view, Drawable d, boolean isViewRootBg, int depth, boolean[] changed) {
+        if (d == null || depth > 16 || isUnsupportedAlphaDrawable(d)) return d;
+        if (d instanceof DrawableWrapper dw) {
+            Drawable inner = dw.getDrawable();
+            if (inner != null && inner != d) {
+                Drawable updated = zeroSurfaceDrawable(view, inner, false, depth + 1, changed);
+                if (updated != null && updated != inner) {
+                    try {
+                        Drawable mutatedWrapper = dw.mutate();
+                        if (mutatedWrapper instanceof DrawableWrapper mdw) {
+                            mdw.setDrawable(updated);
+                            if (mutatedWrapper != d && isViewRootBg && view.getBackground() == d) {
+                                view.setBackground(mutatedWrapper);
+                            }
+                            return mutatedWrapper;
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            }
+            return d;
+        }
+        if (d instanceof RippleDrawable rd) {
+            Drawable inner = rd.findDrawableByLayerId(android.R.id.background);
+            if (inner != null && inner != d) {
+                Drawable updated = zeroSurfaceDrawable(view, inner, false, depth + 1, changed);
+                if (updated != null && updated != inner) {
+                    try {
+                        Drawable mutatedRipple = rd.mutate();
+                        if (mutatedRipple instanceof RippleDrawable mrd) {
+                            mrd.setDrawableByLayerId(android.R.id.background, updated);
+                            if (mutatedRipple != d && isViewRootBg && view.getBackground() == d) {
+                                view.setBackground(mutatedRipple);
+                            }
+                            return mutatedRipple;
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            }
+            return d;
+        }
+        if (d instanceof StateListDrawable sld) {
+            Drawable cur = sld.getCurrent();
+            if (cur != null && cur != d) {
+                zeroSurfaceDrawable(view, cur, false, depth + 1, changed);
+            }
+            return d;
+        }
+        if (d instanceof LayerDrawable ld) {
+            LayerDrawable targetLd = ld;
+            try {
+                Drawable mutatedLd = ld.mutate();
+                if (mutatedLd instanceof LayerDrawable mld) {
+                    targetLd = mld;
+                    if (targetLd != d && isViewRootBg && view.getBackground() == d) {
+                        view.setBackground(targetLd);
+                    }
+                }
+            } catch (Throwable ignored) { }
+            int n = targetLd.getNumberOfLayers();
+            for (int i = 0; i < n; i++) {
+                Drawable child = targetLd.getDrawable(i);
+                if (child != null && child != targetLd) {
+                    Drawable updated = zeroSurfaceDrawable(view, child, false, depth + 1, changed);
+                    if (updated != null && updated != child) {
+                        try { targetLd.setDrawable(i, updated); } catch (Throwable ignored) { }
+                    }
+                }
+            }
+            return targetLd;
+        }
+        int currentAlpha = readDrawableAlpha(d);
+        boolean alreadySaved;
+        synchronized (SAVED_SURFACE_ALPHAS) {
+            alreadySaved = SAVED_SURFACE_ALPHAS.containsKey(d);
+        }
+        if (currentAlpha != 0) {
+            try {
+                Drawable target = alreadySaved ? d : d.mutate();
+                if (target != d && isViewRootBg && view.getBackground() == d) {
+                    view.setBackground(target);
+                }
+                synchronized (SAVED_SURFACE_ALPHAS) {
+                    if (!SAVED_SURFACE_ALPHAS.containsKey(target)) {
+                        SAVED_SURFACE_ALPHAS.put(target, currentAlpha);
+                    }
+                }
+                setDrawableAlpha(target, 0);
+                changed[0] = true;
+                return target;
+            } catch (Throwable ignored) { }
+        } else if (!alreadySaved) {
+            synchronized (SAVED_SURFACE_ALPHAS) {
+                SAVED_SURFACE_ALPHAS.put(d, currentAlpha);
+            }
+        }
+        return d;
     }
 
     private static Drawable unwrapSurfaceDrawable(Drawable d) {
@@ -1379,27 +1448,7 @@ public final class XiaomiHyperMaterial {
         }
     }
 
-    // ---- Blend Colors & Preferences ----
-
-    private static ArrayList<Point> buildBlendPoints(boolean dark, int opacityPercent) {
-        int[] cols = dark ? DARK_COLORS : LIGHT_COLORS;
-        int[] modes = dark ? DARK_MODES : LIGHT_MODES;
-        int clamped = Math.max(0, Math.min(100, opacityPercent));
-        float scale;
-        if (clamped >= 40) {
-            scale = (100 - clamped) / 60.0f;
-        } else {
-            scale = 1.0f + ((40 - clamped) / 40.0f) * 0.85f;
-        }
-        ArrayList<Point> points = new ArrayList<>(cols.length);
-        for (int i = 0; i < cols.length; i++) {
-            int baseAlpha = (cols[i] >>> 24) & 0xFF;
-            int scaledAlpha = clampByte(Math.round(baseAlpha * scale));
-            int color = (cols[i] & 0x00FFFFFF) | (scaledAlpha << 24);
-            points.add(new Point(color, modes[i]));
-        }
-        return points;
-    }
+    // ---- Preferences ----
 
     private static int readBlurStrength(SharedPreferences prefs) {
         int blur = 20;
@@ -1477,25 +1526,36 @@ public final class XiaomiHyperMaterial {
     private static View resolveKeyboardRoot(View decor, Session s) {
         View cached = s.kbRootRef != null ? s.kbRootRef.get() : null;
         if (cached != null && cached.isAttachedToWindow() && cached.getVisibility() == View.VISIBLE) {
-            Object tag = cached.getTag();
-            if (KEYBOARD_ROOT_TAG.equals(tag) || FLOATING_KEYBOARD_ROOT_TAG.equals(tag)) {
+            if (cached.getTag() instanceof String t && !isKeytopTag(t)
+                    && t.contains(FLOATING_KEYBOARD_ROOT_TAG)) {
                 return cached;
             }
         }
-        View found = findVisibleByTag(decor, KEYBOARD_ROOT_TAG, 0);
+        View found = findVisibleByTag(decor, KEYBOARD_ROOT_TAG, true, 0);
         if (found == null) {
-            found = findVisibleByTag(decor, FLOATING_KEYBOARD_ROOT_TAG, 0);
+            found = findVisibleByTag(decor, KEYBOARD_ROOT_TAG, false, 0);
+        }
+        if (found == null) {
+            found = findVisibleByTag(decor, FLOATING_KEYBOARD_ROOT_TAG, true, 0);
+        }
+        if (found == null) {
+            found = findVisibleByTag(decor, FLOATING_KEYBOARD_ROOT_TAG, false, 0);
         }
         s.kbRootRef = found != null ? new WeakReference<>(found) : null;
         return found;
     }
 
-    private static View findVisibleByTag(View view, String tag, int depth) {
+    private static View findVisibleByTag(View view, String tag, boolean exact, int depth) {
         if (view == null || depth > 20) return null;
-        if (tag.equals(view.getTag()) && view.getVisibility() == View.VISIBLE) return view;
+        if (view.getVisibility() == View.VISIBLE && view.getTag() instanceof String t
+                && !isKeytopTag(t)) {
+            if (exact ? tag.equals(t) : t.contains(tag)) {
+                return view;
+            }
+        }
         if (view instanceof ViewGroup vg) {
             for (int i = 0; i < vg.getChildCount(); i++) {
-                View hit = findVisibleByTag(vg.getChildAt(i), tag, depth + 1);
+                View hit = findVisibleByTag(vg.getChildAt(i), tag, exact, depth + 1);
                 if (hit != null) return hit;
             }
         }
@@ -1614,89 +1674,6 @@ public final class XiaomiHyperMaterial {
         }
     }
 
-    private static boolean isBlurPropSupported() {
-        Boolean cached = sPropSupported;
-        if (cached != null) return cached;
-        boolean ok = false;
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method get = sp.getMethod("get", String.class, String.class);
-            ok = "true".equalsIgnoreCase(String.valueOf(
-                    get.invoke(null, "persist.sys.background_blur_supported", "false")));
-        } catch (Throwable ignored) { }
-        sPropSupported = ok;
-        return ok;
-    }
-
-    private static int osVersionCode() {
-        int cached = sOsVersion;
-        if (cached >= 0) return cached;
-        int code = 0;
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method getInt = sp.getMethod("getInt", String.class, int.class);
-            Object v = getInt.invoke(null, "ro.mi.os.version.code", 0);
-            if (v instanceof Integer iv) code = iv;
-        } catch (Throwable ignored) { }
-        sOsVersion = code;
-        return code;
-    }
-
-    private static boolean isXiaomiBlurSettingEnabled(Context context) {
-        if (context == null) return true;
-        try {
-            return Settings.Secure.getInt(context.getContentResolver(), "background_blur_enable", 1) == 1;
-        } catch (Throwable ignored) {
-            return true;
-        }
-    }
-
-    private static boolean ensureMethods() {
-        if (sApiBroken) return false;
-        if (sSetMiBackgroundBlurMode != null && sSetMiBackgroundBlurRadius != null
-                && sSetMiViewBlurMode != null && sSetMiBackgroundBlendColors != null) {
-            return true;
-        }
-        ensureHiddenApi();
-        try {
-            sSetMiBackgroundBlurMode = View.class.getMethod("setMiBackgroundBlurMode", int.class);
-            sSetMiBackgroundBlurRadius = View.class.getMethod("setMiBackgroundBlurRadius", int.class);
-            sSetMiViewBlurMode = View.class.getMethod("setMiViewBlurMode", int.class);
-            sSetMiBackgroundBlendColors = View.class.getMethod("setMiBackgroundBlendColors", ArrayList.class);
-        } catch (Throwable missing) {
-            sApiBroken = true;
-            return false;
-        }
-        sSetMiBackgroundBlurType = optMethod("setMiBackgroundBlurType", int.class);
-        sClearMiBackgroundBlendColor = optMethod("clearMiBackgroundBlendColor");
-        sSetPassWindowBlurEnabled = optMethod("setPassWindowBlurEnabled", boolean.class);
-        sGetPassWindowBlurEnabled = optMethod("getPassWindowBlurEnabled");
-        sIsPassWindowBlurWhitelisted = optMethod("isPassWindowBlurWhitelisted", String.class);
-        sSetMiBlurWinType = optMethod("setMiBlurWinType", int.class);
-        sSetMixEffectEnabled = optMethod("setMixEffectEnabled", boolean.class);
-        return true;
-    }
-
-    private static Method optMethod(String name, Class<?>... params) {
-        try {
-            Method m = View.class.getMethod(name, params);
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static boolean callInt(Method method, View view, int value) {
-        if (method == null || view == null) return false;
-        try {
-            method.invoke(view, value);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
     // ---- Session & Backdrop View ----
 
     private static final class Session {
@@ -1721,7 +1698,6 @@ public final class XiaomiHyperMaterial {
         boolean coversBottomBar;
         boolean everApplied;
         boolean failed;
-        boolean passBlurActive;
         boolean needsReattach;
         boolean deferredSyncPosted;
         boolean resizePosted;
@@ -1860,7 +1836,6 @@ public final class XiaomiHyperMaterial {
             detachWatchers();
             if (backdrop != null) {
                 backdrop.release();
-                clearNativeMaterial(backdrop);
                 if (backdrop.getParent() instanceof ViewGroup p) {
                     p.removeView(backdrop);
                 }
@@ -1975,6 +1950,7 @@ public final class XiaomiHyperMaterial {
         final Drawable sfBlur;
         private final WeakReference<Object> rootRef;
         final boolean docked;
+        private Runnable onBlurDrawFailure;
 
         private final Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint frostPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2003,7 +1979,8 @@ public final class XiaomiHyperMaterial {
                 float cornerPx,
                 float strokePx,
                 boolean docked,
-                boolean blurActive) {
+                boolean blurActive,
+                Runnable onBlurDrawFailure) {
             this.sfBlur = sfBlur;
             this.rootRef = new WeakReference<>(root);
             this.radiusPx = radiusPx;
@@ -2013,6 +1990,7 @@ public final class XiaomiHyperMaterial {
             this.strokePx = strokePx;
             this.docked = docked;
             this.blurActive = blurActive;
+            this.onBlurDrawFailure = onBlurDrawFailure;
             tintPaint.setStyle(Paint.Style.FILL);
             tintPaint.setColor(tintColor);
             frostPaint.setStyle(Paint.Style.FILL);
@@ -2024,6 +2002,10 @@ public final class XiaomiHyperMaterial {
         boolean sameRoot(Object root) {
             Object held = rootRef.get();
             return held != null && held == root;
+        }
+
+        boolean isBlurActive() {
+            return blurActive;
         }
 
         void update(
@@ -2111,7 +2093,14 @@ public final class XiaomiHyperMaterial {
                     sfBlur.draw(canvas);
                 } catch (Throwable t) {
                     blurDrawBroken = true;
+                    blurActive = false;
+                    try { sfBlur.setVisible(false, false); } catch (Throwable ignored) { }
                     Log.w(XiaomiEngineConfig.TAG, "sfBlur draw failed on frame: " + t);
+                    Runnable failCb = onBlurDrawFailure;
+                    onBlurDrawFailure = null;
+                    if (failCb != null) {
+                        try { failCb.run(); } catch (Throwable ignored) { }
+                    }
                 } finally {
                     canvas.restoreToCount(save);
                 }
@@ -2157,57 +2146,5 @@ public final class XiaomiHyperMaterial {
         public int getOpacity() {
             return PixelFormat.TRANSLUCENT;
         }
-    }
-
-    private static final class TopRimDrawable extends Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private final float radius;
-
-        TopRimDrawable(float radius, int color, int strokePx) {
-            this.radius = radius;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(color);
-            paint.setStrokeWidth(strokePx);
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            if (b.isEmpty()) return;
-            float half = paint.getStrokeWidth() * 0.5f;
-            rect.set(b.left + half, b.top + half, b.right - half, b.bottom + radius + paint.getStrokeWidth());
-            canvas.drawRoundRect(rect, radius, radius, paint);
-        }
-
-        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
-    private static final class FullRimDrawable extends Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private final float radius;
-
-        FullRimDrawable(float radius, int color, int strokePx) {
-            this.radius = radius;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(color);
-            paint.setStrokeWidth(strokePx);
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            if (b.isEmpty()) return;
-            float half = paint.getStrokeWidth() * 0.5f;
-            rect.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
-            canvas.drawRoundRect(rect, radius, radius, paint);
-        }
-
-        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }
