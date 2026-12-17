@@ -58,6 +58,8 @@
     <string name="s_kashi_bar">13 shortcuts for the bar buttons, long-press menu, keyboard-coloured bar and clipboard, pins, custom history limit</string>
     <string name="t_compact">Slim bottom bar</string>
     <string name="s_compact">Shrinks Xiaomi\'s bottom bar from 55dp to 36dp, keeps the buttons</string>
+    <string name="t_remove_bottom_cutout">Remove bottom cutout dead zone</string>
+    <string name="s_remove_bottom_cutout">Strips bottom display-cutout padding (e.g. rotated foldables) so the keyboard can resize down to the bottom bar</string>
     <string name="t_glass">Glass transparency</string>
     <string name="s_glass">Makes the keyboard background blurred and transparent like HyperOS frosted glass</string>
     <string name="t_bar_glass">Transparent bottom bar</string>
