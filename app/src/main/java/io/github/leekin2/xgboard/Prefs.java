@@ -32,6 +32,8 @@ public final class Prefs {
     public static final String THEME_REQUEST = "xgboard_theme_request";
     /** Extra space under the keyboard, in dp. */
     public static final String BOTTOM_PADDING = "xgboard_bottom_padding";
+    /** Chinese Pinyin: keep raw letters when pressing a digit or switching to ?123. */
+    public static final String PINYIN_DIGIT_RAW = "xgboard_pinyin_digit_raw";
     /** Maximum clipboard history items (0 = unlimited). */
     public static final String CLIPBOARD_LIMIT = "pref_clipboard_limit";
     public static final int DEFAULT_CLIPBOARD_LIMIT = 30;
