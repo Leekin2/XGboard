@@ -112,6 +112,8 @@
     <string name="s_translate_unlimit">Removes the character cap in Gboard\'s inline Translate box</string>
     <string name="t_pixel_extras">Extra Pixel keyboard tweaks</string>
     <string name="s_pixel_extras">Mixed language &amp; digits, punctuation spacing, top bar customization and language order</string>
+    <string name="t_pinyin_globe">Pinyin: keep letters on globe switch</string>
+    <string name="s_pinyin_globe">Tapping the globe key mid-Pinyin to switch language or IME commits the raw letters instead of discarding or committing the first CJK candidate</string>
     <string name="t_swipe_dismiss">Swipe down to close</string>
     <string name="s_swipe_dismiss">Swipe down on the toolbar above the keyboard to close it</string>
     <string name="t_shift_delete">Forward delete with Shift + Delete</string>

@@ -61,6 +61,8 @@ final class GboardExtras {
 
     void onWindowHidden() {
         shiftHeld = false;
+        globeCommittedAt = 0L;
+        clearTypedLetters();
     }
 
     private boolean on(String key) {
@@ -243,12 +245,20 @@ final class GboardExtras {
                 module.error("translate limit hook unavailable", failure);
             }
         }
-        if (on(Prefs.SHIFT_DELETE)) {
+        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_GLOBE_RAW, true)) {
             try {
-                hookShiftDelete(loader);
-                module.info("shift delete ready");
+                hookInputEvents(loader);
+                if (on(Prefs.SHIFT_DELETE)) module.info("shift delete ready");
+                if (on(Prefs.PINYIN_GLOBE_RAW, true)) module.info("pinyin globe ready");
             } catch (Throwable failure) {
-                module.error("shift delete unavailable", failure);
+                module.error("input events unavailable", failure);
+            }
+        }
+        if (on(Prefs.PINYIN_GLOBE_RAW, true)) {
+            try {
+                hookPinyinGlobeRaw(loader);
+            } catch (Throwable failure) {
+                module.error("pinyin globe unavailable", failure);
             }
         }
     }
@@ -1280,29 +1290,45 @@ final class GboardExtras {
     private static final String INPUT_VIEW = "com.google.android.libraries.inputmethod.inputview.InputView";
     private static final int SHIFT_DOWN = -0x2730, SHIFT_UP = -0x2731;
     private volatile boolean shiftHeld;
+    private volatile long globeCommittedAt;
     private EventShape shape;
 
-    private void hookShiftDelete(ClassLoader loader) throws Exception {
+    /** Gboard's input event entry: shared by Shift + Backspace forward delete and the globe-switch commit. */
+    private void hookInputEvents(ClassLoader loader) throws Exception {
+        boolean shiftDelete = on(Prefs.SHIFT_DELETE);
         Method entry = null;
+        Method dispatch = null;
         for (Class<?> c = loader.loadClass("com.android.inputmethod.latin.LatinIME");
                 c != null && c != InputMethodService.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
-                if (m.getReturnType() != void.class || m.getParameterCount() != 1
-                        || Modifier.isStatic(m.getModifiers()) || !isEvent(m.getParameterTypes()[0])) continue;
-                if (entry != null) throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
-                entry = m;
+                if (m.getParameterCount() != 1 || Modifier.isStatic(m.getModifiers())
+                        || !isEvent(m.getParameterTypes()[0])) continue;
+                if (m.getReturnType() == void.class) {
+                    if (entry != null) throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
+                    entry = m;
+                } else if (m.getReturnType() == boolean.class && dispatch == null) {
+                    dispatch = m;
+                }
             }
         }
         if (entry == null) throw new IllegalStateException("input entry not found");
         shape = new EventShape(entry.getParameterTypes()[0]);
         module.hook(entry, chain -> {
             Object event = chain.getArg(0);
-            Object mapped = remap(event);
+            if (on(Prefs.PINYIN_GLOBE_RAW, true)) noteGlobeSwitchEvent(event, chain.getThisObject());
+            Object mapped = shiftDelete ? remap(event) : event;
             if (mapped == event) return chain.proceed();
             Object[] args = chain.getArgs().toArray();
             args[0] = mapped;
             return chain.proceed(args);
         });
+        if (dispatch != null && on(Prefs.PINYIN_GLOBE_RAW, true)) {
+            module.hook(dispatch, chain -> {
+                if (on(Prefs.PINYIN_GLOBE_RAW, true)) noteGlobeSwitchEvent(chain.getArg(0), chain.getThisObject());
+                return chain.proceed();
+            });
+        }
+        if (!shiftDelete) return;
         Method touch = ownDispatch(loader.loadClass(INPUT_VIEW));
         module.hook(touch, chain -> {
             MotionEvent e = (MotionEvent) chain.getArg(0);
@@ -1316,6 +1342,227 @@ final class GboardExtras {
             }
             return result;
         });
+    }
+
+    private static final int KEYCODE_SWITCH_LANGUAGE = -10000;
+    private static final int KEYCODE_CANDIDATE_SELECT = -10002;
+    private static final int KEYCODE_READING_TEXT_SELECT = -10003;
+    private static final int KEYCODE_SWITCH_TO_NEXT_LANGUAGE = -10011;
+    private static final int KEYCODE_SHOW_SYSTEM_IME_PICKER = -10022;
+    private static final int KEYCODE_SWITCH_TO_NEXT_LANG_OR_IME = -10197;
+
+    private final StringBuilder typedLetters = new StringBuilder();
+    private volatile long typedLettersAt;
+    private volatile Object lastKeyEventObj;
+    private volatile long lastKeyEventAt;
+    private final ThreadLocal<Boolean> selfCommitting = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    /**
+     * Tracks uncommitted Pinyin letters and commits them directly on globe / language / IME switch
+     * so Gboard does not discard the composing buffer or auto-commit the first CJK candidate.
+     * Logs carry lengths only, never typed text.
+     */
+    private void noteGlobeSwitchEvent(Object event, Object imeObj) {
+        EventShape s = shape;
+        if (s == null || event == null || event.getClass() != s.type) return;
+        long nowEv = android.os.SystemClock.uptimeMillis();
+        if (event == lastKeyEventObj && nowEv - lastKeyEventAt < 8L) return;
+        lastKeyEventObj = event;
+        lastKeyEventAt = nowEv;
+        try {
+            Object kind = s.action.get(event);
+            String act = kind instanceof Enum<?> e ? e.name() : "";
+            boolean isPress = "PRESS".equals(act) || act.isEmpty();
+            boolean isDelete = isPress || act.contains("REPEAT") || act.contains("LONG");
+            Object data = s.entries.get(event);
+            if (data == null) return;
+            int n = Array.getLength(data);
+            for (int i = 0; i < n; i++) {
+                Object entry = Array.get(data, i);
+                if (entry == null) continue;
+                int code = s.code.getInt(entry);
+                Object payload = s.payload.get(entry);
+                if (payload instanceof CharSequence cs && cs.length() == 1) {
+                    char ch = cs.charAt(0);
+                    if (isPress && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) {
+                        appendTypedLetter(ch);
+                        return;
+                    }
+                }
+                if (isLanguageSwitch(code)) {
+                    if (imeObj instanceof InputMethodService ims) {
+                        commitRawOnGlobeSwitch(ims);
+                    }
+                    return;
+                }
+                if (code == KeyEvent.KEYCODE_DEL && isDelete) {
+                    popTypedLetter();
+                    return;
+                }
+                if (code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_ENTER
+                        || code == KEYCODE_CANDIDATE_SELECT || code == KEYCODE_READING_TEXT_SELECT) {
+                    clearTypedLetters();
+                    return;
+                }
+                if (isPress && payload == null) {
+                    char letter = extractAsciiLetterFromCode(code);
+                    if (letter != 0) {
+                        appendTypedLetter(letter);
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable failure) {
+            shape = null;
+            module.error("globe trigger disabled", failure);
+        }
+    }
+
+    private static char extractAsciiLetterFromCode(int code) {
+        if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) {
+            return (char) ('a' + (code - KeyEvent.KEYCODE_A));
+        }
+        if ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')) {
+            return (char) code;
+        }
+        return 0;
+    }
+
+    private void appendTypedLetter(char c) {
+        long now = android.os.SystemClock.uptimeMillis();
+        synchronized (typedLetters) {
+            if (typedLetters.length() > 0 && now - typedLettersAt > 10_000L) {
+                typedLetters.setLength(0);
+            }
+            if (typedLetters.length() < 32) {
+                typedLetters.append(c);
+            }
+            typedLettersAt = now;
+        }
+    }
+
+    private void popTypedLetter() {
+        synchronized (typedLetters) {
+            if (typedLetters.length() > 0) {
+                typedLetters.setLength(typedLetters.length() - 1);
+                typedLettersAt = android.os.SystemClock.uptimeMillis();
+            }
+        }
+    }
+
+    private String currentTypedLetters() {
+        long now = android.os.SystemClock.uptimeMillis();
+        synchronized (typedLetters) {
+            if (typedLetters.length() == 0 || now - typedLettersAt > 10_000L) {
+                typedLetters.setLength(0);
+                return null;
+            }
+            return typedLetters.toString();
+        }
+    }
+
+    private void clearTypedLetters() {
+        synchronized (typedLetters) {
+            typedLetters.setLength(0);
+        }
+    }
+
+    private static boolean isLanguageSwitch(int code) {
+        return code == KEYCODE_SWITCH_LANGUAGE
+                || code == KEYCODE_SWITCH_TO_NEXT_LANGUAGE
+                || code == KEYCODE_SHOW_SYSTEM_IME_PICKER
+                || code == KEYCODE_SWITCH_TO_NEXT_LANG_OR_IME
+                || code == KeyEvent.KEYCODE_LANGUAGE_SWITCH;
+    }
+
+    private void commitRawOnGlobeSwitch(InputMethodService ime) {
+        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW, true)) return;
+        android.view.inputmethod.InputConnection ic = ime.getCurrentInputConnection();
+        if (ic == null) return;
+        String raw = currentTypedLetters();
+        if (raw == null || raw.isEmpty()) return;
+        clearTypedLetters();
+        globeCommittedAt = android.os.SystemClock.uptimeMillis();
+        selfCommitting.set(Boolean.TRUE);
+        try {
+            ic.commitText(raw, 1);
+            module.info("pinyin globe commit: " + raw.length() + " raw");
+        } catch (Throwable failure) {
+            module.error("pinyin globe commit failed", failure);
+        } finally {
+            selfCommitting.set(Boolean.FALSE);
+        }
+    }
+
+    private void hookPinyinGlobeRaw(ClassLoader loader) throws Exception {
+        int switchHooked = 0;
+        for (Method m : InputMethodService.class.getDeclaredMethods()) {
+            String n = m.getName();
+            if (!"switchToNextInputMethod".equals(n)
+                    && !"switchToPreviousInputMethod".equals(n)
+                    && !"switchInputMethod".equals(n)) {
+                continue;
+            }
+            module.hook(m, chain -> {
+                if (chain.getThisObject() instanceof InputMethodService ims) {
+                    commitRawOnGlobeSwitch(ims);
+                }
+                return chain.proceed();
+            });
+            switchHooked++;
+        }
+        Class<?> funnel = null;
+        for (String name : new String[] {
+                "android.inputmethodservice.RemoteInputConnection",
+                "com.android.internal.view.IInputContext$Stub$Proxy" }) {
+            try {
+                funnel = Class.forName(name, false, loader);
+                break;
+            } catch (Throwable ignored) { }
+        }
+        if (funnel != null) {
+            for (Method m : funnel.getDeclaredMethods()) {
+                String n = m.getName();
+                Class<?>[] p = m.getParameterTypes();
+                if ("commitText".equals(n) && p.length >= 1 && CharSequence.class.isAssignableFrom(p[0])) {
+                    module.hook(m, chain -> {
+                        if (Boolean.TRUE.equals(selfCommitting.get())) return chain.proceed();
+                        if (chain.getArg(0) instanceof CharSequence text && globeCommittedFresh()
+                                && isCjkIdeographs(text.toString())) {
+                            globeCommittedAt = 0L;
+                            module.info("pinyin globe dedup cjk: " + text.length());
+                            return Boolean.TRUE;
+                        }
+                        clearTypedLetters();
+                        return chain.proceed();
+                    });
+                } else if (("finishComposingText".equals(n) && p.length == 0)
+                        || ("deleteSurroundingText".equals(n) && p.length >= 2)
+                        || ("setComposingRegion".equals(n) && p.length >= 2)) {
+                    module.hook(m, chain -> {
+                        clearTypedLetters();
+                        return chain.proceed();
+                    });
+                }
+            }
+        }
+        module.info("pinyin globe hooks ready: switch=" + switchHooked);
+    }
+
+    private boolean globeCommittedFresh() {
+        long at = globeCommittedAt;
+        return at != 0L && android.os.SystemClock.uptimeMillis() - at <= 500L;
+    }
+
+    private static boolean isCjkIdeographs(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!((c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF'))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
