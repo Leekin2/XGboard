@@ -245,16 +245,16 @@ final class GboardExtras {
                 module.error("translate limit hook unavailable", failure);
             }
         }
-        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_GLOBE_RAW, true)) {
+        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_GLOBE_RAW)) {
             try {
                 hookInputEvents(loader);
                 if (on(Prefs.SHIFT_DELETE)) module.info("shift delete ready");
-                if (on(Prefs.PINYIN_GLOBE_RAW, true)) module.info("pinyin globe ready");
+                if (on(Prefs.PINYIN_GLOBE_RAW)) module.info("pinyin globe ready");
             } catch (Throwable failure) {
                 module.error("input events unavailable", failure);
             }
         }
-        if (on(Prefs.PINYIN_GLOBE_RAW, true)) {
+        if (on(Prefs.PINYIN_GLOBE_RAW)) {
             try {
                 hookPinyinGlobeRaw(loader);
             } catch (Throwable failure) {
@@ -1315,16 +1315,16 @@ final class GboardExtras {
         shape = new EventShape(entry.getParameterTypes()[0]);
         module.hook(entry, chain -> {
             Object event = chain.getArg(0);
-            if (on(Prefs.PINYIN_GLOBE_RAW, true)) noteGlobeSwitchEvent(event, chain.getThisObject());
+            if (on(Prefs.PINYIN_GLOBE_RAW)) noteGlobeSwitchEvent(event, chain.getThisObject());
             Object mapped = shiftDelete ? remap(event) : event;
             if (mapped == event) return chain.proceed();
             Object[] args = chain.getArgs().toArray();
             args[0] = mapped;
             return chain.proceed(args);
         });
-        if (dispatch != null && on(Prefs.PINYIN_GLOBE_RAW, true)) {
+        if (dispatch != null && on(Prefs.PINYIN_GLOBE_RAW)) {
             module.hook(dispatch, chain -> {
-                if (on(Prefs.PINYIN_GLOBE_RAW, true)) noteGlobeSwitchEvent(chain.getArg(0), chain.getThisObject());
+                if (on(Prefs.PINYIN_GLOBE_RAW)) noteGlobeSwitchEvent(chain.getArg(0), chain.getThisObject());
                 return chain.proceed();
             });
         }
@@ -1344,12 +1344,8 @@ final class GboardExtras {
         });
     }
 
-    private static final int KEYCODE_SWITCH_LANGUAGE = -10000;
     private static final int KEYCODE_CANDIDATE_SELECT = -10002;
     private static final int KEYCODE_READING_TEXT_SELECT = -10003;
-    private static final int KEYCODE_SWITCH_TO_NEXT_LANGUAGE = -10011;
-    private static final int KEYCODE_SHOW_SYSTEM_IME_PICKER = -10022;
-    private static final int KEYCODE_SWITCH_TO_NEXT_LANG_OR_IME = -10197;
 
     private final StringBuilder typedLetters = new StringBuilder();
     private volatile long typedLettersAt;
@@ -1419,13 +1415,7 @@ final class GboardExtras {
     }
 
     private static char extractAsciiLetterFromCode(int code) {
-        if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) {
-            return (char) ('a' + (code - KeyEvent.KEYCODE_A));
-        }
-        if ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')) {
-            return (char) code;
-        }
-        return 0;
+        return PinyinGlobeRewrite.extractAsciiLetterFromCode(code);
     }
 
     private void appendTypedLetter(char c) {
@@ -1468,15 +1458,11 @@ final class GboardExtras {
     }
 
     private static boolean isLanguageSwitch(int code) {
-        return code == KEYCODE_SWITCH_LANGUAGE
-                || code == KEYCODE_SWITCH_TO_NEXT_LANGUAGE
-                || code == KEYCODE_SHOW_SYSTEM_IME_PICKER
-                || code == KEYCODE_SWITCH_TO_NEXT_LANG_OR_IME
-                || code == KeyEvent.KEYCODE_LANGUAGE_SWITCH;
+        return code == KeyEvent.KEYCODE_LANGUAGE_SWITCH || PinyinGlobeRewrite.isLanguageSwitch(code);
     }
 
     private void commitRawOnGlobeSwitch(InputMethodService ime) {
-        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW, true)) return;
+        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW)) return;
         android.view.inputmethod.InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null) return;
         String raw = currentTypedLetters();
@@ -1527,8 +1513,9 @@ final class GboardExtras {
                 if ("commitText".equals(n) && p.length >= 1 && CharSequence.class.isAssignableFrom(p[0])) {
                     module.hook(m, chain -> {
                         if (Boolean.TRUE.equals(selfCommitting.get())) return chain.proceed();
-                        if (chain.getArg(0) instanceof CharSequence text && globeCommittedFresh()
-                                && isCjkIdeographs(text.toString())) {
+                        if (chain.getArg(0) instanceof CharSequence text
+                                && PinyinGlobeRewrite.shouldSuppressTrailingCjk(
+                                        text.toString(), globeCommittedAt, android.os.SystemClock.uptimeMillis())) {
                             globeCommittedAt = 0L;
                             module.info("pinyin globe dedup cjk: " + text.length());
                             return Boolean.TRUE;
@@ -1547,22 +1534,6 @@ final class GboardExtras {
             }
         }
         module.info("pinyin globe hooks ready: switch=" + switchHooked);
-    }
-
-    private boolean globeCommittedFresh() {
-        long at = globeCommittedAt;
-        return at != 0L && android.os.SystemClock.uptimeMillis() - at <= 500L;
-    }
-
-    private static boolean isCjkIdeographs(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (!((c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF'))) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
