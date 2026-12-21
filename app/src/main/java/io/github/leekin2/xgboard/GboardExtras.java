@@ -245,16 +245,16 @@ final class GboardExtras {
                 module.error("translate limit hook unavailable", failure);
             }
         }
-        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_DIGIT_RAW, true)) {
+        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_DIGIT_RAW)) {
             try {
                 hookInputEvents(loader);
                 if (on(Prefs.SHIFT_DELETE)) module.info("shift delete ready");
-                if (on(Prefs.PINYIN_DIGIT_RAW, true)) module.info("pinyin digit ready");
+                if (on(Prefs.PINYIN_DIGIT_RAW)) module.info("pinyin digit ready");
             } catch (Throwable failure) {
                 module.error("input events unavailable", failure);
             }
         }
-        if (on(Prefs.PINYIN_DIGIT_RAW, true)) {
+        if (on(Prefs.PINYIN_DIGIT_RAW)) {
             try {
                 hookPinyinDigitRaw(loader);
             } catch (Throwable failure) {
@@ -1315,16 +1315,16 @@ final class GboardExtras {
         shape = new EventShape(entry.getParameterTypes()[0]);
         module.hook(entry, chain -> {
             Object event = chain.getArg(0);
-            if (on(Prefs.PINYIN_DIGIT_RAW, true)) noteDigitTrigger(event);
+            if (on(Prefs.PINYIN_DIGIT_RAW)) noteDigitTrigger(event);
             Object mapped = shiftDelete ? remap(event) : event;
             if (mapped == event) return chain.proceed();
             Object[] args = chain.getArgs().toArray();
             args[0] = mapped;
             return chain.proceed(args);
         });
-        if (dispatch != null && on(Prefs.PINYIN_DIGIT_RAW, true)) {
+        if (dispatch != null && on(Prefs.PINYIN_DIGIT_RAW)) {
             module.hook(dispatch, chain -> {
-                if (on(Prefs.PINYIN_DIGIT_RAW, true)) noteDigitTrigger(chain.getArg(0));
+                if (on(Prefs.PINYIN_DIGIT_RAW)) noteDigitTrigger(chain.getArg(0));
                 return chain.proceed();
             });
         }
@@ -1531,7 +1531,7 @@ final class GboardExtras {
                         Object self = chain.getThisObject();
                         Composing st = composingState(self);
                         String raw = st.raw != null ? st.raw : currentTypedLetters();
-                        if (raw != null && on(Prefs.PINYIN_DIGIT_RAW, true) && digitTriggerFresh()) {
+                        if (raw != null && on(Prefs.PINYIN_DIGIT_RAW) && digitTriggerFresh()) {
                             String rewritten = PinyinDigitRewrite.rewrite(text.toString(), raw);
                             if (rewritten != null) {
                                 Object[] args = chain.getArgs().toArray();
@@ -1575,7 +1575,7 @@ final class GboardExtras {
                     String raw = st.raw != null ? st.raw : currentTypedLetters();
                     Method cm = funnelCommitText;
                     if (cm != null && raw != null && st.cjkComposing
-                            && on(Prefs.PINYIN_DIGIT_RAW, true) && digitTriggerFresh()) {
+                            && on(Prefs.PINYIN_DIGIT_RAW) && digitTriggerFresh()) {
                         st.raw = null;
                         st.cjkComposing = false;
                         clearTypedLetters();
