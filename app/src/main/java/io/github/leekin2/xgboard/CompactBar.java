@@ -66,7 +66,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
     private static final int WRAPPER_BG_TAG = 0x7e0b5a16;
     private static final int RECHECK_TAG = 0x7e0b5a18;
 
-    /** Gboard 读取的 OEM 键盘底部预留系统属性（dp），含折叠屏专用属性。 */
+    /** OEM bottom keyboard padding system properties (in dp) read by Gboard, including foldable keys. */
     private static final String[] KB_PAD_BOTTOM_PROPS = {
             "ro.com.google.ime.kb_pad_port_b", "ro.com.google.ime.kb_pad_land_b",
             "ro.com.google.ime.kbp_fport_b", "ro.com.google.ime.kbp_fland_b"
@@ -89,21 +89,12 @@ final class CompactBar implements View.OnLayoutChangeListener {
         return bar != null && bar.isAttachedToWindow() && bar.isShown() && bar.getHeight() > 0;
     }
 
-    /** True when slim-bar mode owns the keyboard bottom spacing. */
-    private static boolean compactOn() {
-        try {
-            return GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
-        } catch (Throwable t) {
-            return compactDefault;
-        }
-    }
-
-    /** 独立开关：是否消除底部挖孔导致的不可调死区。 */
+    /** Independent opt-in toggle: removes the unresizable dead zone caused by a bottom display cutout. */
     private static boolean bottomCutoutOff() {
         try {
-            return GlassPrefs.get().getBoolean(Prefs.REMOVE_BOTTOM_CUTOUT, true);
+            return GlassPrefs.get().getBoolean(Prefs.REMOVE_BOTTOM_CUTOUT, false);
         } catch (Throwable t) {
-            return true;
+            return false;
         }
     }
 
@@ -222,7 +213,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
                                         : 0;
                                 int nav = navBottomInset(v);
                                 int limit = (nav > 0 ? nav : Math.round(32f * density)) + Math.round(8f * density);
-                                boolean rewrite = (compactOn() || bottomCutoutOff())
+                                boolean rewrite = bottomCutoutOff()
                                         ? bottom != want
                                         : ((bottom > 0 && bottom <= limit) || (bottom == 0 && want > 0))
                                                 && bottom != want;
@@ -252,12 +243,15 @@ final class CompactBar implements View.OnLayoutChangeListener {
         }
 
         /**
-         * Android 15+ Gboard（KeyboardPaddings）在启用 auto_edge_to_edge_keyboard 时，
-         * 会通过 Display.getCutout().getSafeInsetBottom() 扣除 navBarHeight 作为 keyboard_bottom_frame 高度。
-         * 当折叠屏等设备 180° 倒持使挖孔落到底部时，Gboard 会在 HyperOS 底栏上方额外叠加 140px 不可调死区。
-         * 直接在 Display.getCutout() 与 WindowInsets.getDisplayCutout() 返回值层构造底部归零的 DisplayCutout
-         * 副本（内存字段本身归零，绕过 ART 对 getSafeInsetBottom() 的内联），保留顶部与左右挖孔、不关闭 edge-to-edge。
-         * 注意：绝不再单独 hook getSafeInsetBottom()，否则本方法内判定 dc.getSafeInsetBottom() > 0 会被短路跳过。
+         * On Android 15+, Gboard (KeyboardPaddings) with auto_edge_to_edge_keyboard subtracts
+         * navBarHeight from Display.getCutout().getSafeInsetBottom() to size keyboard_bottom_frame.
+         * When a foldable or punch-hole device is rotated 180 degrees so the cutout sits at the
+         * bottom, Gboard adds an extra unresizable gap (e.g. 140px) above HyperOS's bottom bar.
+         * Return a copied DisplayCutout with zeroed bottom safe inset and bottom bounding rect from
+         * Display.getCutout() and WindowInsets.getDisplayCutout() (zeroing the backing fields
+         * bypasses ART inlining of getSafeInsetBottom()), while preserving top/left/right cutouts
+         * and keeping edge-to-edge enabled.
+         * Do not hook getSafeInsetBottom() directly, or the check below would short-circuit.
          */
         private static android.view.DisplayCutout stripBottomCutout(android.view.DisplayCutout orig) {
             if (orig == null) return null;
@@ -306,7 +300,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
             logInfo("display cutout bottom guard ready hooks=" + hooked);
         }
 
-        /** 仅在 ROM 确实配置了正值 kb_pad_*_b 底部预留属性时清零，未设置时不凭空造值。 */
+        /** Zero positive OEM kb_pad_*_b bottom padding properties only when actually set by the ROM. */
         private void hookSystemPadProperty() {
             try {
                 Class<?> sp = Class.forName("android.os.SystemProperties");
@@ -317,7 +311,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
                     doHook(m, chain -> {
                         Object orig = chain.proceed();
                         if (chain.getArg(0) instanceof String key && isKbPadBottomProp(key)
-                                && (compactOn() || bottomCutoutOff()) && orig instanceof String s && !s.isEmpty()) {
+                                && bottomCutoutOff() && orig instanceof String s && !s.isEmpty()) {
                             try {
                                 if (Float.parseFloat(s) > 0f) return "0";
                             } catch (NumberFormatException ignored) { }

@@ -180,7 +180,7 @@ private val KEYBOARD = listOf(
     Toggle(CLIP, "ime_sink_layout", false, R.string.t_sink, R.string.s_sink, Icons.Rounded.KeyboardDoubleArrowDown,
         requires = "ime_fullscreen_unlock"),
     Toggle(XG, Prefs.COMPACT_BAR, true, R.string.t_compact, R.string.s_compact, Icons.Rounded.VerticalAlignBottom),
-    Toggle(XG, Prefs.REMOVE_BOTTOM_CUTOUT, true, R.string.t_remove_bottom_cutout, R.string.s_remove_bottom_cutout, Icons.Rounded.Fullscreen),
+    Toggle(XG, Prefs.REMOVE_BOTTOM_CUTOUT, false, R.string.t_remove_bottom_cutout, R.string.s_remove_bottom_cutout, Icons.Rounded.Fullscreen),
 )
 
 private val GLASS = listOf(
