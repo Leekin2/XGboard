@@ -44,18 +44,21 @@ final class XiaomiLineIcon extends Drawable {
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mPath = new Path();
-    private final Path mRoundRect = new Path();
+    private final Path mDots = new Path();
     private final RectF mTmp = new RectF();
     private final RectF mArc = new RectF();
     private int mType;
+    private int mPathType = -1;
     private int mSize = -1;
     private int mBaseColor;
+    private int mActiveColor;
     private int mAlpha = 255;
     private ColorStateList mTint;
 
     XiaomiLineIcon(int type, int color) {
         mType = type;
         mBaseColor = color;
+        mActiveColor = color;
         mPaint.setStyle(Paint.Style.STROKE);
         mPaint.setStrokeCap(Paint.Cap.ROUND);
         mPaint.setStrokeJoin(Paint.Join.ROUND);
@@ -70,8 +73,10 @@ final class XiaomiLineIcon extends Drawable {
     }
 
     void setColor(int color) {
-        if (mBaseColor != color) {
+        if (mTint != null || mBaseColor != color || mActiveColor != color) {
+            mTint = null;
             mBaseColor = color;
+            mActiveColor = color;
             applyEffectiveColor();
             invalidateSelf();
         }
@@ -95,6 +100,11 @@ final class XiaomiLineIcon extends Drawable {
     @Override
     public int getOpacity() {
         return PixelFormat.TRANSLUCENT;
+    }
+
+    @Override
+    public int getAlpha() {
+        return mAlpha;
     }
 
     @Override
@@ -130,16 +140,17 @@ final class XiaomiLineIcon extends Drawable {
     }
 
     private void applyEffectiveColor() {
-        int baseA = (mBaseColor >>> 24) & 0xFF;
+        int baseA = (mActiveColor >>> 24) & 0xFF;
         int effA = (baseA * mAlpha + 127) / 255;
-        mPaint.setColor((mBaseColor & 0x00FFFFFF) | (effA << 24));
+        mPaint.setColor((mActiveColor & 0x00FFFFFF) | (effA << 24));
     }
 
     private boolean applyTint() {
-        if (mTint == null) return false;
-        int next = mTint.getColorForState(getState(), mTint.getDefaultColor());
-        if (next == mBaseColor) return false;
-        mBaseColor = next;
+        int next = mTint != null
+                ? mTint.getColorForState(getState(), mTint.getDefaultColor())
+                : mBaseColor;
+        if (next == mActiveColor) return false;
+        mActiveColor = next;
         applyEffectiveColor();
         invalidateSelf();
         return true;
@@ -154,24 +165,38 @@ final class XiaomiLineIcon extends Drawable {
         canvas.save();
         canvas.translate(b.left + ((b.width() - box) / 2.0f), b.top + ((b.height() - box) / 2.0f));
         canvas.scale(scale, scale);
+        if (mPathType != mType) {
+            buildPaths();
+            mPathType = mType;
+        }
+        // The color is slightly translucent, so all strokes are drawn as one path. Drawn one by one,
+        // every crossing would show up as a darker spot.
         mPaint.setStrokeWidth(1.8f);
+        if (!mDots.isEmpty()) {
+            mPaint.setStyle(Paint.Style.FILL);
+            canvas.drawPath(mDots, mPaint);
+        }
         mPaint.setStyle(Paint.Style.STROKE);
-        mPath.reset();
+        canvas.drawPath(mPath, mPaint);
+        canvas.restore();
+    }
 
+    private void buildPaths() {
+        mPath.reset();
+        mDots.reset();
         switch (mType) {
             case COLLAPSE:
                 mPath.moveTo(6.0f, 9.5f);
                 mPath.lineTo(12.0f, 15.5f);
                 mPath.lineTo(18.0f, 9.5f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case CLIPBOARD:
                 mTmp.set(5.5f, 4.5f, 18.5f, 21.0f);
-                drawRoundedRect(canvas, mTmp, 3.0f);
+                addRoundedRect(mTmp, 3.0f);
                 mTmp.set(9.0f, 2.5f, 15.0f, 6.5f);
-                drawRoundedRect(canvas, mTmp, 1.5f);
-                canvas.drawLine(9.0f, 11.5f, 15.0f, 11.5f, mPaint);
-                canvas.drawLine(9.0f, 15.5f, 13.0f, 15.5f, mPaint);
+                addRoundedRect(mTmp, 1.5f);
+                addLine(9.0f, 11.5f, 15.0f, 11.5f);
+                addLine(9.0f, 15.5f, 13.0f, 15.5f);
                 break;
             case PHRASES:
                 mPath.moveTo(7.0f, 4.5f);
@@ -186,51 +211,46 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.lineTo(3.5f, 8.0f);
                 mPath.quadTo(3.5f, 4.5f, 7.0f, 4.5f);
                 mPath.close();
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(8.0f, 9.0f, 16.0f, 9.0f, mPaint);
-                canvas.drawLine(8.0f, 12.5f, 13.0f, 12.5f, mPaint);
+                addLine(8.0f, 9.0f, 16.0f, 9.0f);
+                addLine(8.0f, 12.5f, 13.0f, 12.5f);
                 break;
             case GLOBE:
-                canvas.drawCircle(12.0f, 12.0f, 8.5f, mPaint);
+                mPath.addCircle(12.0f, 12.0f, 8.5f, Path.Direction.CW);
                 mTmp.set(8.3f, 3.5f, 15.7f, 20.5f);
-                canvas.drawOval(mTmp, mPaint);
-                canvas.drawLine(3.5f, 12.0f, 20.5f, 12.0f, mPaint);
+                mPath.addOval(mTmp, Path.Direction.CW);
+                addLine(3.5f, 12.0f, 20.5f, 12.0f);
                 break;
             case PIN:
-                mPaint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(12.0f, 9.0f, 4.5f, mPaint);
-                mPaint.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(12.0f, 13.0f, 12.0f, 20.0f, mPaint);
+                mDots.addCircle(12.0f, 9.0f, 4.5f, Path.Direction.CW);
+                mTmp.set(11.1f, 12.1f, 12.9f, 20.9f);
+                mDots.addRoundRect(mTmp, 0.9f, 0.9f, Path.Direction.CW);
                 break;
             case CLOSE:
-                canvas.drawLine(7.0f, 7.0f, 17.0f, 17.0f, mPaint);
-                canvas.drawLine(17.0f, 7.0f, 7.0f, 17.0f, mPaint);
+                addLine(7.0f, 7.0f, 17.0f, 17.0f);
+                addLine(17.0f, 7.0f, 7.0f, 17.0f);
                 break;
             case PLUS:
-                canvas.drawLine(12.0f, 6.0f, 12.0f, 18.0f, mPaint);
-                canvas.drawLine(6.0f, 12.0f, 18.0f, 12.0f, mPaint);
+                addLine(12.0f, 6.0f, 12.0f, 18.0f);
+                addLine(6.0f, 12.0f, 18.0f, 12.0f);
                 break;
             case TRASH:
-                canvas.drawLine(5.0f, 7.0f, 19.0f, 7.0f, mPaint);
+                addLine(5.0f, 7.0f, 19.0f, 7.0f);
                 mPath.moveTo(7.0f, 7.0f);
                 mPath.lineTo(8.0f, 20.0f);
                 mPath.lineTo(16.0f, 20.0f);
                 mPath.lineTo(17.0f, 7.0f);
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(10.0f, 4.0f, 14.0f, 4.0f, mPaint);
+                addLine(10.0f, 4.0f, 14.0f, 4.0f);
                 break;
             case KEYBOARD:
                 mTmp.set(2.75f, 5.25f, 21.25f, 18.75f);
-                drawRoundedRect(canvas, mTmp, 3.0f);
-                mPaint.setStyle(Paint.Style.FILL);
+                addRoundedRect(mTmp, 3.0f);
                 for (int i = 0; i < 4; i++) {
                     float left = 6.2f + (i * 3.5f);
                     float right = 7.8f + (i * 3.5f);
-                    canvas.drawRect(left, 8.4f, right, 10.0f, mPaint);
-                    canvas.drawRect(left, 11.4f, right, 13.0f, mPaint);
+                    mDots.addRect(left, 8.4f, right, 10.0f, Path.Direction.CW);
+                    mDots.addRect(left, 11.4f, right, 13.0f, Path.Direction.CW);
                 }
-                mPaint.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(8.5f, 15.6f, 15.5f, 15.6f, mPaint);
+                addLine(8.5f, 15.6f, 15.5f, 15.6f);
                 break;
             case CARDS:
                 mPath.moveTo(4.0f, 14.5f);
@@ -238,32 +258,28 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.quadTo(4.0f, 3.5f, 6.5f, 3.5f);
                 mPath.lineTo(14.5f, 3.5f);
                 mPath.quadTo(17.0f, 3.5f, 17.0f, 6.0f);
-                canvas.drawPath(mPath, mPaint);
                 mTmp.set(7.5f, 7.5f, 20.5f, 21.0f);
-                drawRoundedRect(canvas, mTmp, 2.5f);
-                canvas.drawLine(10.5f, 12.5f, 17.5f, 12.5f, mPaint);
-                canvas.drawLine(10.5f, 16.0f, 17.5f, 16.0f, mPaint);
+                addRoundedRect(mTmp, 2.5f);
+                addLine(10.5f, 12.5f, 17.5f, 12.5f);
+                addLine(10.5f, 16.0f, 17.5f, 16.0f);
                 break;
             case SELECT_ALL:
-                mPaint.setStyle(Paint.Style.FILL);
                 for (int i = 0; i <= 4; i++) {
                     float pos = (i * 3.25f) + 5.5f;
-                    canvas.drawCircle(pos, 5.5f, 1.1f, mPaint);
-                    canvas.drawCircle(pos, 18.5f, 1.1f, mPaint);
+                    mDots.addCircle(pos, 5.5f, 1.1f, Path.Direction.CW);
+                    mDots.addCircle(pos, 18.5f, 1.1f, Path.Direction.CW);
                     if (i > 0 && i < 4) {
-                        canvas.drawCircle(5.5f, pos, 1.1f, mPaint);
-                        canvas.drawCircle(18.5f, pos, 1.1f, mPaint);
+                        mDots.addCircle(5.5f, pos, 1.1f, Path.Direction.CW);
+                        mDots.addCircle(18.5f, pos, 1.1f, Path.Direction.CW);
                     }
                 }
-                mPaint.setStyle(Paint.Style.STROKE);
                 mTmp.set(9.25f, 9.25f, 14.75f, 14.75f);
-                drawRoundedRect(canvas, mTmp, 1.3f);
+                addRoundedRect(mTmp, 1.3f);
                 break;
             case CHECK:
                 mPath.moveTo(5.0f, 12.5f);
                 mPath.lineTo(10.0f, 17.0f);
                 mPath.lineTo(19.0f, 7.5f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case LINK:
                 mPath.moveTo(10.5f, 7.5f);
@@ -276,34 +292,31 @@ final class XiaomiLineIcon extends Drawable {
                 mTmp.set(12.0f, 7.5f, 21.0f, 16.5f);
                 mPath.arcTo(mTmp, 270.0f, 180.0f, false);
                 mPath.lineTo(13.5f, 16.5f);
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(8.5f, 12.0f, 15.5f, 12.0f, mPaint);
+                addLine(8.5f, 12.0f, 15.5f, 12.0f);
                 break;
             case BACK:
                 mPath.moveTo(14.5f, 5.5f);
                 mPath.lineTo(8.0f, 12.0f);
                 mPath.lineTo(14.5f, 18.5f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case BRUSH:
                 mTmp.set(10.5f, 2.75f, 13.5f, 9.5f);
-                drawRoundedRect(canvas, mTmp, 1.5f);
+                addRoundedRect(mTmp, 1.5f);
                 mTmp.set(6.5f, 9.5f, 17.5f, 13.25f);
-                drawRoundedRect(canvas, mTmp, 1.2f);
+                addRoundedRect(mTmp, 1.2f);
                 mPath.moveTo(7.25f, 13.25f);
                 mPath.lineTo(6.25f, 21.0f);
                 mPath.lineTo(17.75f, 21.0f);
                 mPath.lineTo(16.75f, 13.25f);
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(10.25f, 17.0f, 10.0f, 21.0f, mPaint);
-                canvas.drawLine(13.75f, 17.0f, 14.0f, 21.0f, mPaint);
+                addLine(10.25f, 17.0f, 10.0f, 21.0f);
+                addLine(13.75f, 17.0f, 14.0f, 21.0f);
                 break;
             case MIC:
                 mTmp.set(9.0f, 3.0f, 15.0f, 14.5f);
-                drawRoundedRect(canvas, mTmp, 3.0f);
+                addRoundedRect(mTmp, 3.0f);
                 mTmp.set(5.75f, 6.5f, 18.25f, 17.0f);
-                canvas.drawArc(mTmp, 0.0f, 180.0f, false, mPaint);
-                canvas.drawLine(12.0f, 17.0f, 12.0f, 21.0f, mPaint);
+                mPath.addArc(mTmp, 0.0f, 180.0f);
+                addLine(12.0f, 17.0f, 12.0f, 21.0f);
                 break;
             case UNDO:
                 mPath.moveTo(5.0f, 10.0f);
@@ -314,7 +327,6 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.moveTo(8.75f, 6.25f);
                 mPath.lineTo(5.0f, 10.0f);
                 mPath.lineTo(8.75f, 13.75f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case REDO:
                 mPath.moveTo(19.0f, 10.0f);
@@ -325,38 +337,34 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.moveTo(15.25f, 6.25f);
                 mPath.lineTo(19.0f, 10.0f);
                 mPath.lineTo(15.25f, 13.75f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case COPY:
                 mTmp.set(8.5f, 8.0f, 19.5f, 20.5f);
-                drawRoundedRect(canvas, mTmp, 2.5f);
+                addRoundedRect(mTmp, 2.5f);
                 mPath.moveTo(5.0f, 15.5f);
                 mPath.lineTo(5.0f, 6.0f);
                 mPath.quadTo(5.0f, 3.75f, 7.25f, 3.75f);
                 mPath.lineTo(15.5f, 3.75f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case CUT:
-                canvas.drawCircle(7.0f, 17.25f, 2.75f, mPaint);
-                canvas.drawCircle(17.0f, 17.25f, 2.75f, mPaint);
-                canvas.drawLine(8.9f, 15.2f, 16.5f, 3.75f, mPaint);
-                canvas.drawLine(15.1f, 15.2f, 7.5f, 3.75f, mPaint);
+                mPath.addCircle(7.0f, 17.25f, 2.75f, Path.Direction.CW);
+                mPath.addCircle(17.0f, 17.25f, 2.75f, Path.Direction.CW);
+                addLine(8.9f, 15.2f, 16.5f, 3.75f);
+                addLine(15.1f, 15.2f, 7.5f, 3.75f);
                 break;
             case TO_START:
-                canvas.drawLine(5.0f, 5.5f, 5.0f, 18.5f, mPaint);
-                canvas.drawLine(19.5f, 12.0f, 9.0f, 12.0f, mPaint);
+                addLine(5.0f, 5.5f, 5.0f, 18.5f);
+                addLine(19.5f, 12.0f, 9.0f, 12.0f);
                 mPath.moveTo(13.0f, 8.0f);
                 mPath.lineTo(9.0f, 12.0f);
                 mPath.lineTo(13.0f, 16.0f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case TO_END:
-                canvas.drawLine(19.0f, 5.5f, 19.0f, 18.5f, mPaint);
-                canvas.drawLine(4.5f, 12.0f, 15.0f, 12.0f, mPaint);
+                addLine(19.0f, 5.5f, 19.0f, 18.5f);
+                addLine(4.5f, 12.0f, 15.0f, 12.0f);
                 mPath.moveTo(11.0f, 8.0f);
                 mPath.lineTo(15.0f, 12.0f);
                 mPath.lineTo(11.0f, 16.0f);
-                canvas.drawPath(mPath, mPaint);
                 break;
             case CLEAR_TEXT:
                 mPath.moveTo(8.5f, 5.75f);
@@ -367,9 +375,8 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.lineTo(8.5f, 18.25f);
                 mPath.lineTo(2.75f, 12.0f);
                 mPath.close();
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(11.5f, 9.5f, 16.5f, 14.5f, mPaint);
-                canvas.drawLine(16.5f, 9.5f, 11.5f, 14.5f, mPaint);
+                addLine(11.5f, 9.5f, 16.5f, 14.5f);
+                addLine(16.5f, 9.5f, 11.5f, 14.5f);
                 break;
             case PENCIL:
                 mPath.moveTo(4.5f, 19.5f);
@@ -380,21 +387,18 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.quadTo(19.75f, 7.25f, 18.5f, 8.5f);
                 mPath.lineTo(8.25f, 18.75f);
                 mPath.close();
-                canvas.drawPath(mPath, mPaint);
-                canvas.drawLine(13.5f, 7.5f, 16.5f, 10.5f, mPaint);
+                addLine(13.5f, 7.5f, 16.5f, 10.5f);
                 break;
             case EMOJI:
-                canvas.drawCircle(12.0f, 12.0f, 8.75f, mPaint);
+                mPath.addCircle(12.0f, 12.0f, 8.75f, Path.Direction.CW);
                 mTmp.set(8.0f, 9.5f, 16.0f, 16.25f);
-                canvas.drawArc(mTmp, 25.0f, 130.0f, false, mPaint);
-                mPaint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(9.25f, 10.0f, 1.1f, mPaint);
-                canvas.drawCircle(14.75f, 10.0f, 1.1f, mPaint);
-                mPaint.setStyle(Paint.Style.STROKE);
+                mPath.addArc(mTmp, 25.0f, 130.0f);
+                mDots.addCircle(9.25f, 10.0f, 1.1f, Path.Direction.CW);
+                mDots.addCircle(14.75f, 10.0f, 1.1f, Path.Direction.CW);
                 break;
             case TRANSLATE:
-                canvas.drawLine(3.5f, 6.0f, 12.5f, 6.0f, mPaint);
-                canvas.drawLine(8.0f, 3.5f, 8.0f, 6.0f, mPaint);
+                addLine(3.5f, 6.0f, 12.5f, 6.0f);
+                addLine(8.0f, 3.5f, 8.0f, 6.0f);
                 mPath.moveTo(5.25f, 6.0f);
                 mPath.quadTo(7.0f, 12.0f, 11.5f, 14.5f);
                 mPath.moveTo(10.75f, 6.0f);
@@ -404,30 +408,31 @@ final class XiaomiLineIcon extends Drawable {
                 mPath.lineTo(20.25f, 20.5f);
                 mPath.moveTo(14.1f, 17.0f);
                 mPath.lineTo(18.9f, 17.0f);
-                canvas.drawPath(mPath, mPaint);
                 break;
         }
-        canvas.restore();
     }
 
-    private void drawRoundedRect(Canvas canvas, RectF rect, float radius) {
+    private void addLine(float x1, float y1, float x2, float y2) {
+        mPath.moveTo(x1, y1);
+        mPath.lineTo(x2, y2);
+    }
+
+    private void addRoundedRect(RectF rect, float radius) {
         float r = Math.min(radius, Math.min(rect.width(), rect.height()) / 2.0f);
         float d = 2.0f * r;
-        mRoundRect.reset();
-        mRoundRect.moveTo(rect.left + r, rect.top);
-        mRoundRect.lineTo(rect.right - r, rect.top);
+        mPath.moveTo(rect.left + r, rect.top);
+        mPath.lineTo(rect.right - r, rect.top);
         mArc.set(rect.right - d, rect.top, rect.right, rect.top + d);
-        mRoundRect.arcTo(mArc, 270.0f, 90.0f, false);
-        mRoundRect.lineTo(rect.right, rect.bottom - r);
+        mPath.arcTo(mArc, 270.0f, 90.0f, false);
+        mPath.lineTo(rect.right, rect.bottom - r);
         mArc.set(rect.right - d, rect.bottom - d, rect.right, rect.bottom);
-        mRoundRect.arcTo(mArc, 0.0f, 90.0f, false);
-        mRoundRect.lineTo(rect.left + r, rect.bottom);
+        mPath.arcTo(mArc, 0.0f, 90.0f, false);
+        mPath.lineTo(rect.left + r, rect.bottom);
         mArc.set(rect.left, rect.bottom - d, rect.left + d, rect.bottom);
-        mRoundRect.arcTo(mArc, 90.0f, 90.0f, false);
-        mRoundRect.lineTo(rect.left, rect.top + r);
+        mPath.arcTo(mArc, 90.0f, 90.0f, false);
+        mPath.lineTo(rect.left, rect.top + r);
         mArc.set(rect.left, rect.top, rect.left + d, rect.top + d);
-        mRoundRect.arcTo(mArc, 180.0f, 90.0f, false);
-        mRoundRect.close();
-        canvas.drawPath(mRoundRect, mPaint);
+        mPath.arcTo(mArc, 180.0f, 90.0f, false);
+        mPath.close();
     }
 }

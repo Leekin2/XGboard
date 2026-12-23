@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Process;
+import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
@@ -25,6 +26,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import io.github.leekin2.xgboard.DeviceCapabilities;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -66,7 +68,9 @@ public final class XiaomiClipboardEngine {
     private static final int TAG_PIN_VIEW = 0x7A5A1101;
     private static final int TAG_PIN_LISTENER = 0x7A5A1102;
     private static final int TAG_PIN_STATE = 0x7A5A1103;
+    private static final int TAG_PIN_MODEL = 0x7A5A1104;
     private static final String SIGNATURE_PATTERN = "[0-9a-fA-F:]{40,}";
+    private static final String CROSS_DEVICE_HOOK_CLASS = "com.clipboardfix.CrossDeviceClipboardHook";
 
     private static final Set<String> ALLOWED_SUPER_CLIP_IMES = Set.of(
             "com.google.android.inputmethod.latin",
@@ -86,8 +90,15 @@ public final class XiaomiClipboardEngine {
             "com.xiaomi.inputmethod"
     );
 
-    private static final ThreadLocal<Boolean> MILINK_FULL_URI = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> MILINK_THUMB_PROBE = new ThreadLocal<>();
+
+    private static volatile boolean sIsPhraseProcess;
+    private static volatile boolean sGroupBridgeResolved;
+    private static volatile Object sGroupHookInstance;
+    private static volatile Field sGroupActiveCatField;
+    private static volatile Field sGroupVisibleIdxField;
+    private static volatile Field sGroupBindGuardField;
+    private static volatile Method sGroupResyncMethod;
 
     private static final Object PIN_LOCK = new Object();
     private static JSONArray sCachedPins;
@@ -103,7 +114,13 @@ public final class XiaomiClipboardEngine {
      */
     public static void installKeyboard(XposedInterface xposed, ClassLoader phraseCl, IntSupplier limitProvider) {
         if (xposed == null || phraseCl == null) return;
+        sIsPhraseProcess = false;
         XiaomiEngineConfig.ensureHiddenApi();
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiClipboardPanel) {
+            XiaomiEngineConfig.info(xposed, "clipboard engine: keyboard hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         if (limitProvider != null) {
             XiaomiEngineConfig.setClipboardLimitSupplier(limitProvider);
         }
@@ -118,7 +135,13 @@ public final class XiaomiClipboardEngine {
      */
     public static void installPhrase(XposedInterface xposed, ClassLoader phraseCl, IntSupplier limitProvider) {
         if (xposed == null || phraseCl == null) return;
+        sIsPhraseProcess = true;
         XiaomiEngineConfig.ensureHiddenApi();
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiClipboardPanel) {
+            XiaomiEngineConfig.info(xposed, "clipboard engine: phrase hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         if (limitProvider != null) {
             XiaomiEngineConfig.setClipboardLimitSupplier(limitProvider);
         }
@@ -137,6 +160,11 @@ public final class XiaomiClipboardEngine {
     public static void installSystemServer(XposedInterface xposed, ClassLoader systemCl) {
         if (xposed == null || systemCl == null) return;
         XiaomiEngineConfig.ensureHiddenApi();
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiClipboardPanel && !caps.supportsCrossDeviceClipboard) {
+            XiaomiEngineConfig.info(xposed, "clipboard engine: system_server skipped (" + caps.summary() + ")");
+            return;
+        }
         String[] targets = {
                 "com.android.server.inputmethod.InputMethodManagerServiceImpl",
                 "com.android.server.inputmethod.InputMethodManagerServiceInjector"
@@ -178,6 +206,11 @@ public final class XiaomiClipboardEngine {
     public static void installMilink(XposedInterface xposed, ClassLoader milinkCl) {
         if (xposed == null || milinkCl == null) return;
         XiaomiEngineConfig.ensureHiddenApi();
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsCrossDeviceClipboard) {
+            XiaomiEngineConfig.info(xposed, "clipboard engine: milink hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         Class<?> providerCls = XiaomiEngineConfig.findClass(
                 "com.xiaomi.dist.universalclipboardservice.UniversalClipboardProvider", milinkCl);
         if (providerCls == null) {
@@ -189,13 +222,20 @@ public final class XiaomiClipboardEngine {
             XiaomiEngineConfig.hook(xposed, m, chain -> {
                 Uri uri = !chain.getArgs().isEmpty() && chain.getArg(0) instanceof Uri u ? u : null;
                 boolean full = isFullFileUri(uri);
-                if (full) MILINK_FULL_URI.set(Boolean.TRUE);
-                else MILINK_THUMB_PROBE.set(Boolean.TRUE);
+                Boolean prevProbe = MILINK_THUMB_PROBE.get();
+                if (!full) {
+                    MILINK_THUMB_PROBE.set(Boolean.TRUE);
+                } else {
+                    MILINK_THUMB_PROBE.remove();
+                }
                 try {
                     return chain.proceed();
                 } finally {
-                    MILINK_FULL_URI.remove();
-                    MILINK_THUMB_PROBE.remove();
+                    if (prevProbe != null) {
+                        MILINK_THUMB_PROBE.set(prevProbe);
+                    } else {
+                        MILINK_THUMB_PROBE.remove();
+                    }
                 }
             });
             openHooked++;
@@ -348,8 +388,10 @@ public final class XiaomiClipboardEngine {
             String existingJson) {
         try {
             Set<String> pinned = new HashSet<>(pinnedContents(currentAppContext()));
-            // Preserve cross-process pin markers already embedded in existingJson if local prefs are empty.
-            if (pinned.isEmpty()) {
+            // Only extract embedded cross-process pin markers inside com.miui.phrase (or before
+            // Gboard's pin prefs are unlocked/loaded) so unpinning the last item in Gboard never
+            // resurrects a zombie xg_pin flag.
+            if (pinned.isEmpty() && (sIsPhraseProcess || !sPinsLoaded)) {
                 extractEmbeddedPinnedContents(existingJson, pinned);
             }
 
@@ -828,15 +870,15 @@ public final class XiaomiClipboardEngine {
         if (limit <= 0 || arr.length() <= limit) return arr;
         JSONArray out = new JSONArray();
         boolean[] used = new boolean[arr.length()];
-        if (pinned != null && !pinned.isEmpty()) {
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                String c = o.optString("content", "");
-                if (!c.isEmpty() && (o.optBoolean(JSON_PIN_FLAG, false) || pinned.contains(c))) {
-                    out.put(o);
-                    used[i] = true;
-                }
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String c = o.optString("content", "");
+            boolean isPinnedItem = o.optBoolean(JSON_PIN_FLAG, false)
+                    || (!c.isEmpty() && pinned != null && pinned.contains(c));
+            if (isPinnedItem) {
+                out.put(o);
+                used[i] = true;
             }
         }
         int targetSize = Math.max(limit, out.length());
@@ -857,16 +899,23 @@ public final class XiaomiClipboardEngine {
 
         if (adapterCls != null) {
             for (Method m : XiaomiEngineConfig.findMethodsByName(adapterCls, "setClipboardList")) {
+                if (m.isSynthetic() || m.isBridge()) continue;
                 XiaomiEngineConfig.hook(xposed, m, chain -> {
+                    Object adapter = chain.getThisObject();
                     Object[] args = chain.getArgs().toArray();
+                    Object res;
                     if (args.length >= 1 && args[0] instanceof List<?> list) {
-                        args[0] = prepareAdapterList(chain.getThisObject(), list);
-                        return chain.proceed(args);
+                        args[0] = prepareAdapterList(adapter, list);
+                        res = chain.proceed(args);
+                    } else {
+                        res = chain.proceed();
                     }
-                    return chain.proceed();
+                    resyncCrossDeviceGroupSnapshot(adapter);
+                    return res;
                 });
             }
             for (Method m : XiaomiEngineConfig.findMethodsByName(adapterCls, "onCreateViewHolder")) {
+                if (m.isSynthetic() || m.isBridge()) continue;
                 XiaomiEngineConfig.hook(xposed, m, chain -> {
                     Object holder = chain.proceed();
                     onCreateHolderPinUi(holder, chain.getThisObject());
@@ -874,6 +923,7 @@ public final class XiaomiClipboardEngine {
                 });
             }
             for (Method m : XiaomiEngineConfig.findMethodsByName(adapterCls, "onBindViewHolder")) {
+                if (m.isSynthetic() || m.isBridge()) continue;
                 if (m.getParameterTypes().length == 2) {
                     XiaomiEngineConfig.hook(xposed, m, chain -> {
                         Object res = chain.proceed();
@@ -884,10 +934,14 @@ public final class XiaomiClipboardEngine {
                 }
             }
             for (Method m : XiaomiEngineConfig.findMethodsByName(adapterCls, "removeClipboardListItem")) {
+                if (m.isSynthetic() || m.isBridge()) continue;
                 XiaomiEngineConfig.hook(xposed, m, chain -> {
+                    Object adapter = chain.getThisObject();
                     int pos = chain.getArg(0) instanceof Integer i ? i : -1;
-                    onRemovePinnedItem(chain.getThisObject(), pos);
-                    return chain.proceed();
+                    onRemovePinnedItem(adapter, pos);
+                    Object res = chain.proceed();
+                    resyncCrossDeviceGroupSnapshot(adapter);
+                    return res;
                 });
             }
         }
@@ -909,29 +963,35 @@ public final class XiaomiClipboardEngine {
                         Object popup = chain.getThisObject();
                         Object adapter = XiaomiEngineConfig.getObjectField(popup, "mInputMethodClipboardAdapter");
                         @SuppressWarnings("unchecked")
-                        List<Object> adapterList = (List<Object>) XiaomiEngineConfig.callMethod(adapter, "getAdapterList");
-                        Object tailBefore = (adapterList != null && !adapterList.isEmpty())
-                                ? adapterList.get(adapterList.size() - 1) : null;
-                        int sizeBefore = adapterList != null ? adapterList.size() : 0;
+                        List<Object> beforeRaw = (List<Object>) XiaomiEngineConfig.callMethod(adapter, "getAdapterList");
+                        List<Object> beforeCopy = beforeRaw != null ? new ArrayList<>(beforeRaw) : null;
 
                         Object res = chain.proceed();
 
-                        if (adapter != null && adapterList != null) {
+                        @SuppressWarnings("unchecked")
+                        List<Object> afterList = adapter != null
+                                ? (List<Object>) XiaomiEngineConfig.callMethod(adapter, "getAdapterList")
+                                : null;
+                        if (adapter != null && afterList != null) {
                             boolean mutated = false;
                             int limit = XiaomiEngineConfig.getClipboardLimit();
-                            if (tailBefore != null && sizeBefore >= 20) {
-                                boolean keepTail = limit == 0 || adapterList.size() < limit;
-                                if (keepTail && !adapterList.contains(tailBefore)) {
-                                    adapterList.add(tailBefore);
-                                    mutated = true;
+                            if (beforeCopy != null && beforeCopy.size() >= 20) {
+                                for (Object prevItem : beforeCopy) {
+                                    if (prevItem == null) continue;
+                                    if (limit > 0 && afterList.size() >= limit) break;
+                                    if (!afterList.contains(prevItem)) {
+                                        afterList.add(prevItem);
+                                        mutated = true;
+                                    }
                                 }
                             }
-                            if (arrangeAndTrimInPlace(adapter, adapterList, limit)) {
+                            if (arrangeAndTrimInPlace(adapter, afterList, limit)) {
                                 mutated = true;
                             }
                             if (mutated) {
                                 XiaomiEngineConfig.callMethod(adapter, "notifyDataSetChanged");
                             }
+                            resyncCrossDeviceGroupSnapshot(adapter);
                         }
                         return res;
                     });
@@ -940,20 +1000,107 @@ public final class XiaomiClipboardEngine {
         }
     }
 
+    private static void ensureGroupBridgeResolved() {
+        if (sGroupBridgeResolved) return;
+        sGroupBridgeResolved = true;
+        try {
+            Class<?> cls = XiaomiEngineConfig.findClass(
+                    CROSS_DEVICE_HOOK_CLASS, XiaomiClipboardEngine.class.getClassLoader());
+            if (cls == null) return;
+            Object inst = XiaomiEngineConfig.getStaticField(cls, "INSTANCE");
+            if (inst == null) return;
+            sGroupHookInstance = inst;
+            sGroupActiveCatField = XiaomiEngineConfig.findField(cls, "sActiveCat");
+            sGroupVisibleIdxField = XiaomiEngineConfig.findField(cls, "sGroupVisibleIdx");
+            sGroupBindGuardField = XiaomiEngineConfig.findField(cls, "sBindRemapGuard");
+            sGroupResyncMethod = XiaomiEngineConfig.findMethod(
+                    cls, "resyncGroupSnapshotFromAdapter", Object.class, Set.class);
+        } catch (Throwable ignored) { }
+    }
+
+    private static int resolveRealAdapterPosition(int pos, int listSize, boolean inBind) {
+        if (pos < 0 || listSize <= 0) return pos;
+        ensureGroupBridgeResolved();
+        Object inst = sGroupHookInstance;
+        Field catF = sGroupActiveCatField;
+        Field visF = sGroupVisibleIdxField;
+        if (inst == null || catF == null || visF == null) return pos;
+        try {
+            int cat = catF.getInt(null);
+            if (cat == 0) return pos;
+            if (inBind && sGroupBindGuardField != null) {
+                Object guardObj = sGroupBindGuardField.get(null);
+                if (guardObj instanceof ThreadLocal<?> tl && Boolean.TRUE.equals(tl.get())) {
+                    return pos;
+                }
+            }
+            Object visObj = visF.get(null);
+            if (visObj instanceof List<?> vis && pos < vis.size() && vis.get(pos) instanceof Integer mapped) {
+                if (mapped >= 0 && mapped < listSize) {
+                    return mapped;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return pos;
+    }
+
+    private static void resyncCrossDeviceGroupSnapshot(Object adapter) {
+        if (adapter == null) return;
+        ensureGroupBridgeResolved();
+        Object inst = sGroupHookInstance;
+        Method resync = sGroupResyncMethod;
+        if (inst == null || resync == null) return;
+        try {
+            resync.invoke(inst, adapter, null);
+        } catch (Throwable ignored) { }
+    }
+
     // ---- In-Memory Cached Pin Storage & UI ----
 
     private static String pinKey(int type, String content) {
         return type + "|" + content;
     }
 
+    private static boolean isUserUnlocked(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            UserManager um = ctx.getSystemService(UserManager.class);
+            return um != null && um.isUserUnlocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Context credentialContext(Context ctx) {
+        if (ctx == null) return null;
+        Context base = ctx.getApplicationContext();
+        if (base == null) base = ctx;
+        try {
+            if (base.isDeviceProtectedStorage()) {
+                XiaomiEngineConfig.ensureHiddenApi();
+                Object ce = XiaomiEngineConfig.callMethod(base, "createCredentialProtectedStorageContext");
+                if (ce instanceof Context c) return c;
+            }
+        } catch (Throwable ignored) { }
+        return base;
+    }
+
     private static void ensurePinCacheLoaded(Context ctx) {
-        if (sPinsLoaded || ctx == null) return;
+        if (sPinsLoaded || ctx == null || !isUserUnlocked(ctx)) return;
+        Context ce = credentialContext(ctx);
+        if (ce == null) return;
         synchronized (PIN_LOCK) {
             if (sPinsLoaded) return;
+            String raw;
+            try {
+                raw = ce.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE).getString(PIN_KEY, "[]");
+            } catch (Throwable ignored) {
+                // Never poison sPinsLoaded when credential storage is still unavailable.
+                return;
+            }
             JSONArray arr;
             try {
-                arr = new JSONArray(ctx.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
-                        .getString(PIN_KEY, "[]"));
+                arr = new JSONArray(raw != null ? raw : "[]");
             } catch (Throwable ignored) {
                 arr = new JSONArray();
             }
@@ -996,22 +1143,6 @@ public final class XiaomiClipboardEngine {
         }
     }
 
-    private static void savePins(Context ctx, JSONArray arr) {
-        if (ctx == null) return;
-        synchronized (PIN_LOCK) {
-            rebuildPinCacheLocked(arr);
-            sPinsLoaded = true;
-        }
-        try {
-            ctx.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(PIN_KEY, arr.toString())
-                    .apply();
-        } catch (Throwable t) {
-            Log.e(XiaomiEngineConfig.TAG, "savePins failed", t);
-        }
-    }
-
     private static boolean isPinnable(Object model) {
         if (model == null) return false;
         String content = asString(XiaomiEngineConfig.callMethod(model, "getContent"));
@@ -1051,37 +1182,65 @@ public final class XiaomiClipboardEngine {
     }
 
     private static void setPinned(Context ctx, Object model, boolean pin) {
-        if (ctx == null || model == null) return;
-        JSONArray current = loadPins(ctx);
-        JSONArray copy;
-        try {
-            copy = new JSONArray(current.toString());
-        } catch (Throwable ignored) {
-            copy = new JSONArray();
-        }
-        int idx = findPinIndex(copy, model);
-        if (!pin) {
-            if (idx >= 0) {
-                copy.remove(idx);
-                savePins(ctx, copy);
+        if (ctx == null || model == null || !isUserUnlocked(ctx)) return;
+        ensurePinCacheLoaded(ctx);
+        Context ce = credentialContext(ctx);
+        if (ce == null) return;
+
+        JSONObject newEntry = null;
+        if (pin) {
+            try {
+                newEntry = new JSONObject();
+                newEntry.put("k_c", asString(XiaomiEngineConfig.callMethod(model, "getContent")));
+                newEntry.put("k_t", readType(model));
+                Object json = XiaomiEngineConfig.callMethod(model, "toJSONObject");
+                newEntry.put("k_j", json != null ? json.toString() : null);
+            } catch (Throwable t) {
+                Log.e(XiaomiEngineConfig.TAG, "pin serialize failed", t);
+                return;
             }
-            return;
         }
-        if (idx >= 0) return;
-        try {
-            JSONObject obj = new JSONObject();
-            obj.put("k_c", asString(XiaomiEngineConfig.callMethod(model, "getContent")));
-            obj.put("k_t", readType(model));
-            Object json = XiaomiEngineConfig.callMethod(model, "toJSONObject");
-            obj.put("k_j", json != null ? json.toString() : null);
-            JSONArray next = new JSONArray();
-            next.put(obj);
-            for (int i = 0; i < copy.length(); i++) {
-                next.put(copy.get(i));
+
+        String serializedToWrite = null;
+        synchronized (PIN_LOCK) {
+            if (!sPinsLoaded) return;
+            JSONArray current = sCachedPins != null ? sCachedPins : new JSONArray();
+            JSONArray copy;
+            try {
+                copy = new JSONArray(current.toString());
+            } catch (Throwable ignored) {
+                copy = new JSONArray();
             }
-            savePins(ctx, next);
-        } catch (Throwable t) {
-            Log.e(XiaomiEngineConfig.TAG, "pin save failed", t);
+            int idx = findPinIndex(copy, model);
+            if (!pin) {
+                if (idx >= 0) {
+                    copy.remove(idx);
+                    rebuildPinCacheLocked(copy);
+                    serializedToWrite = copy.toString();
+                }
+            } else if (idx < 0 && newEntry != null) {
+                try {
+                    JSONArray next = new JSONArray();
+                    next.put(newEntry);
+                    for (int i = 0; i < copy.length(); i++) {
+                        next.put(copy.get(i));
+                    }
+                    rebuildPinCacheLocked(next);
+                    serializedToWrite = next.toString();
+                } catch (Throwable t) {
+                    Log.e(XiaomiEngineConfig.TAG, "pin save failed", t);
+                }
+            }
+        }
+        if (serializedToWrite != null) {
+            try {
+                ce.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(PIN_KEY, serializedToWrite)
+                        .apply();
+            } catch (Throwable t) {
+                Log.e(XiaomiEngineConfig.TAG, "savePins failed", t);
+            }
         }
     }
 
@@ -1134,8 +1293,10 @@ public final class XiaomiClipboardEngine {
                     if (match == null && modelCls != null) {
                         String serialized = p.optString("k_j", null);
                         if (serialized != null) {
-                            match = XiaomiEngineConfig.callStaticMethod(
-                                    modelCls, "fromJSONObject", new JSONObject(serialized));
+                            try {
+                                match = XiaomiEngineConfig.callStaticMethod(
+                                        modelCls, "fromJSONObject", new JSONObject(serialized));
+                            } catch (Throwable ignored) { }
                         }
                     }
                     if (match != null) pinnedItems.add(match);
@@ -1204,7 +1365,7 @@ public final class XiaomiClipboardEngine {
 
             pinBtn.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                togglePinForHolder(holder, adapter);
+                togglePinForHolder(v, holder, adapter);
             });
         } catch (Throwable t) {
             Log.e(XiaomiEngineConfig.TAG, "onCreateHolderPinUi failed", t);
@@ -1212,16 +1373,21 @@ public final class XiaomiClipboardEngine {
     }
 
     @SuppressWarnings("unchecked")
-    private static void togglePinForHolder(Object holder, Object adapter) {
+    private static void togglePinForHolder(View pinView, Object holder, Object adapter) {
         try {
-            Object posObj = XiaomiEngineConfig.callMethod(holder, "getBindingAdapterPosition");
-            if (!(posObj instanceof Integer)) {
-                posObj = XiaomiEngineConfig.callMethod(holder, "getAdapterPosition");
-            }
-            int pos = posObj instanceof Integer i ? i : -1;
             Object listObj = XiaomiEngineConfig.getObjectField(adapter, "mClipboardList");
-            if (!(listObj instanceof List<?> rawList) || pos < 0 || pos >= rawList.size()) return;
-            Object model = rawList.get(pos);
+            if (!(listObj instanceof List<?> rawList)) return;
+            Object model = pinView != null ? pinView.getTag(TAG_PIN_MODEL) : null;
+            if (model == null) {
+                Object posObj = XiaomiEngineConfig.callMethod(holder, "getBindingAdapterPosition");
+                if (!(posObj instanceof Integer)) {
+                    posObj = XiaomiEngineConfig.callMethod(holder, "getAdapterPosition");
+                }
+                int rawPos = posObj instanceof Integer i ? i : -1;
+                int realPos = resolveRealAdapterPosition(rawPos, rawList.size(), false);
+                if (realPos < 0 || realPos >= rawList.size()) return;
+                model = rawList.get(realPos);
+            }
             Context ctx = resolveContext(adapter);
             if (ctx != null && isPinnable(model)) {
                 setPinned(ctx, model, !isPinned(ctx, model));
@@ -1229,6 +1395,7 @@ public final class XiaomiClipboardEngine {
                 arrangeAndTrimInPlace(adapter, list, XiaomiEngineConfig.getClipboardLimit());
                 XiaomiEngineConfig.callMethod(adapter, "closeAll");
                 XiaomiEngineConfig.callMethod(adapter, "notifyDataSetChanged");
+                resyncCrossDeviceGroupSnapshot(adapter);
                 // Persist updated pin flags to com.miui.phrase so background provider trims preserve pins.
                 Class<?> clipMgr = XiaomiEngineConfig.findClass(
                         "com.miui.inputmethod.MiuiClipboardManager", adapter.getClass().getClassLoader());
@@ -1245,8 +1412,10 @@ public final class XiaomiClipboardEngine {
         try {
             Object listObj = XiaomiEngineConfig.getObjectField(adapter, "mClipboardList");
             Context ctx = resolveContext(adapter);
-            if (!(listObj instanceof List<?> list) || ctx == null || pos < 0 || pos >= list.size()) return;
-            Object model = list.get(pos);
+            if (!(listObj instanceof List<?> list) || ctx == null) return;
+            int realPos = resolveRealAdapterPosition(pos, list.size(), true);
+            if (realPos < 0 || realPos >= list.size()) return;
+            Object model = list.get(realPos);
             boolean pinnable = isPinnable(model);
             boolean pinned = pinnable && isPinned(ctx, model);
 
@@ -1254,6 +1423,7 @@ public final class XiaomiClipboardEngine {
             if (delObj instanceof View delBtn && delBtn.getParent() instanceof ViewGroup parent) {
                 View pinView = parent.findViewWithTag(TAG_PIN_VIEW);
                 if (pinView instanceof ImageView pinIv) {
+                    pinIv.setTag(TAG_PIN_MODEL, model);
                     int wantVis = pinnable ? View.VISIBLE : View.GONE;
                     if (pinIv.getVisibility() != wantVis) {
                         pinIv.setVisibility(wantVis);
@@ -1334,8 +1504,10 @@ public final class XiaomiClipboardEngine {
         try {
             Object listObj = XiaomiEngineConfig.getObjectField(adapter, "mClipboardList");
             Context ctx = resolveContext(adapter);
-            if (!(listObj instanceof List<?> list) || ctx == null || pos < 0 || pos >= list.size()) return;
-            setPinned(ctx, list.get(pos), false);
+            if (!(listObj instanceof List<?> list) || ctx == null) return;
+            int realPos = resolveRealAdapterPosition(pos, list.size(), false);
+            if (realPos < 0 || realPos >= list.size()) return;
+            setPinned(ctx, list.get(realPos), false);
         } catch (Throwable ignored) { }
     }
 

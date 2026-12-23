@@ -23,7 +23,7 @@ public final class GboardPatchesSettings {
             Context target = context != null ? context : GboardFlagRuntimeContext.resolveContext();
             if (target == null) return false;
             UserManager um = target.getSystemService(UserManager.class);
-            return um == null || um.isUserUnlocked();
+            return um != null && um.isUserUnlocked();
         } catch (Throwable ignored) {
             return false;
         }

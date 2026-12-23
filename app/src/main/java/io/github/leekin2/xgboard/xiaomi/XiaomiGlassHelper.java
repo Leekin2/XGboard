@@ -4,6 +4,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
@@ -16,6 +17,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,8 +25,10 @@ import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.PopupWindow;
+import io.github.leekin2.xgboard.CompactBar;
 import io.github.leekin2.xgboard.GlassPrefs;
 import io.github.leekin2.xgboard.Prefs;
+import io.github.leekin2.xgboard.visual.GlassVisualRuntime;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -35,13 +39,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
 /**
  * Pure-Java cross-window frosted glass and IME input-area visibility coordinator for HyperOS
  * clipboard, switcher, and function-picker popups.
  */
-final class XiaomiGlassHelper {
+public final class XiaomiGlassHelper {
     private static final int TAG_GLASS_HOOKED = 0x7A5A3101;
     private static final int TAG_CARD_GLASS = 0x7A5A3102;
     private static final int TAG_DETACH_WATCHED = 0x7A5A3103;
@@ -49,16 +52,22 @@ final class XiaomiGlassHelper {
     private static final int TAG_DETACH_POPUP_REF = 0x7A5A3105;
     private static final int TAG_POPUP_STATE = 0x7A5A3106;
     private static final int TAG_RV_WATCHED = 0x7A5A3107;
+    private static final int TAG_BEHIND_BAR_DETACH_WATCHED = 0x7A5A3108;
+    private static final int TAG_BEHIND_BAR_POPUP_REF = 0x7A5A3109;
+    /** {@code WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA_OVERLAY} ({@code @hide}, mSubLayer = -1). */
+    static final int TYPE_APPLICATION_MEDIA_OVERLAY = 1004;
+    private static final long BEHIND_BAR_START_GRACE_MS = 600L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ConcurrentHashMap<String, String> ID_NAMES = new ConcurrentHashMap<>();
-    private static final Set<Object> ACTIVE_HIDING_POPUPS =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final WeakHashMap<Resources, ConcurrentHashMap<Integer, String>> ID_NAMES =
+            new WeakHashMap<>();
+    private static final WeakHashMap<Object, Long> ACTIVE_HIDING_POPUPS = new WeakHashMap<>();
+    private static final WeakHashMap<Object, Long> BEHIND_BAR_POPUPS = new WeakHashMap<>();
+    private static volatile int sBehindBarCount;
     private static final List<WeakReference<View>> HIDDEN_KEYBOARD_VIEWS = new ArrayList<>();
     private static final Set<View> ACTIVE_POPUP_SURFACES =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
-    private static volatile boolean sHiddenApiReady;
     private static volatile boolean sBlurApiMissing;
     private static volatile Method sGetViewRootImpl;
     private static volatile Method sCreateBlurDrawable;
@@ -78,7 +87,15 @@ final class XiaomiGlassHelper {
             (sp, key) -> {
                 if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
                         || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)) {
-                    refreshActivePopups();
+                    if (!isGlassModeOn()) {
+                        MAIN.post(() -> {
+                            clearAllBehindBarPopups();
+                            restoreAllHiddenKeyboards();
+                            refreshActivePopupsNow();
+                        });
+                    } else {
+                        refreshActivePopups();
+                    }
                 }
             };
 
@@ -143,16 +160,251 @@ final class XiaomiGlassHelper {
 
     // ---- Keyboard Visibility Coordination (Zero Key Bleed-Through) ----
 
+    /** True while at least one translucent popup has hidden the keyboard beneath it. */
+    static boolean isKeyboardHiddenForPopup() {
+        pruneInactivePopups();
+        synchronized (ACTIVE_HIDING_POPUPS) {
+            return !ACTIVE_HIDING_POPUPS.isEmpty();
+        }
+    }
+
+    /** Clears all behind-bar popup registrations and refreshes IME insets & backdrop cleanly. */
+    public static void clearAllBehindBarPopups() {
+        boolean hadAny;
+        synchronized (BEHIND_BAR_POPUPS) {
+            hadAny = !BEHIND_BAR_POPUPS.isEmpty();
+            BEHIND_BAR_POPUPS.clear();
+            sBehindBarCount = 0;
+        }
+        if (hadAny) {
+            XiaomiHyperMaterial.refreshForOverlayStateNow();
+            CompactBar.requestImeInsetsRefresh();
+            CompactBar.refreshBarNow();
+        }
+    }
+
     /**
-     * Hides Gboard's keyboard views ({@code inputArea} / {@code candidatesArea}, strictly
-     * excluding the HyperOS bottom bar) via {@code setAlpha(0f)} while a translucent popup is open
-     * above them, preserving layout height and keeping the IME-window backdrop intact.
+     * Marks or unmarks a full-height {@code TYPE_APPLICATION_MEDIA_OVERLAY} ({@code mSubLayer=-1})
+     * popup that renders behind the HyperOS bottom bar icons. When active, the popup owns its own
+     * single-piece {@code BackdropGlassLayer} all the way to screen bottom, the IME window hides
+     * its {@code HyperMaterialBackdrop} (0 flash), and {@link CompactBar} restricts IME touchable
+     * insets to the bottom bar strip while skipping {@code barTop} popup clipping.
+     */
+    public static void setPopupBehindBar(Object popup, boolean behindBar) {
+        if (popup == null) {
+            if (!behindBar) clearAllBehindBarPopups();
+            return;
+        }
+        boolean effective = behindBar && isGlassModeOn();
+        boolean changed;
+        synchronized (BEHIND_BAR_POPUPS) {
+            boolean wasActive = !BEHIND_BAR_POPUPS.isEmpty();
+            pruneInactiveBehindBarPopupsLocked();
+            if (effective) {
+                BEHIND_BAR_POPUPS.put(popup, SystemClock.uptimeMillis());
+                changed = !wasActive || BEHIND_BAR_POPUPS.size() == 1;
+            } else {
+                boolean removed = BEHIND_BAR_POPUPS.remove(popup) != null;
+                changed = removed || (wasActive && BEHIND_BAR_POPUPS.isEmpty());
+            }
+            sBehindBarCount = BEHIND_BAR_POPUPS.size();
+        }
+        if (effective) {
+            if (popup instanceof PopupWindow pw) {
+                View content = pw.getContentView();
+                if (content != null) {
+                    content.setTag(TAG_BEHIND_BAR_POPUP_REF, new WeakReference<>(popup));
+                    if (!Boolean.TRUE.equals(content.getTag(TAG_BEHIND_BAR_DETACH_WATCHED))) {
+                        content.setTag(TAG_BEHIND_BAR_DETACH_WATCHED, Boolean.TRUE);
+                        content.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                            @Override
+                            public void onViewAttachedToWindow(View v) { }
+
+                            @Override
+                            public void onViewDetachedFromWindow(View v) {
+                                Object ref = v.getTag(TAG_BEHIND_BAR_POPUP_REF);
+                                Object cur = ref instanceof WeakReference<?> wr ? wr.get() : null;
+                                if (cur != null) {
+                                    setPopupBehindBar(cur, false);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+            View surface = extractPopupSurface(popup);
+            if (surface != null && surface.isAttachedToWindow()) {
+                refreshPopupSurface(surface);
+                XiaomiHyperMaterial.refreshForOverlayStateNow();
+            } else {
+                XiaomiHyperMaterial.refreshForOverlayState();
+            }
+            CompactBar.requestImeInsetsRefresh();
+            CompactBar.refreshBarNow();
+        } else if (changed) {
+            // Also drop hiding state synchronously if this popup was hiding keyboard, preventing 1-frame double-rim.
+            synchronized (ACTIVE_HIDING_POPUPS) {
+                ACTIVE_HIDING_POPUPS.remove(popup);
+            }
+            XiaomiHyperMaterial.refreshForOverlayStateNow();
+            CompactBar.requestImeInsetsRefresh();
+            CompactBar.refreshBarNow();
+        }
+    }
+
+    /** True while at least one full-height behind-bar popup is active (used by CompactBar insets). */
+    public static boolean isPopupBehindBarActive() {
+        if (sBehindBarCount == 0) return false;
+        boolean emptied;
+        boolean active;
+        synchronized (BEHIND_BAR_POPUPS) {
+            boolean wasActive = !BEHIND_BAR_POPUPS.isEmpty();
+            pruneInactiveBehindBarPopupsLocked();
+            sBehindBarCount = BEHIND_BAR_POPUPS.size();
+            active = sBehindBarCount > 0;
+            emptied = wasActive && !active;
+        }
+        if (emptied) {
+            XiaomiHyperMaterial.refreshForOverlayState();
+            CompactBar.requestImeInsetsRefresh();
+            CompactBar.refreshBarNow();
+        }
+        return active;
+    }
+
+    /**
+     * True once an active behind-bar popup's surface is attached and shown, so hiding the IME
+     * window's {@link XiaomiHyperMaterial} backdrop produces zero unblurred flash.
+     */
+    static boolean isPopupBehindBarReady() {
+        if (sBehindBarCount == 0) return false;
+        boolean emptied;
+        boolean ready = false;
+        synchronized (BEHIND_BAR_POPUPS) {
+            boolean wasActive = !BEHIND_BAR_POPUPS.isEmpty();
+            pruneInactiveBehindBarPopupsLocked();
+            sBehindBarCount = BEHIND_BAR_POPUPS.size();
+            for (Object p : BEHIND_BAR_POPUPS.keySet()) {
+                View surface = extractPopupSurface(p);
+                if (surface != null && surface.isAttachedToWindow() && surface.isShown()
+                        && surface.getHeight() > 0) {
+                    ready = true;
+                    break;
+                }
+                if (p instanceof PopupWindow pw && pw.isShowing()) {
+                    View content = pw.getContentView();
+                    if (content != null && content.isAttachedToWindow() && content.isShown()
+                            && content.getHeight() > 0) {
+                        ready = true;
+                        break;
+                    }
+                }
+            }
+            emptied = wasActive && BEHIND_BAR_POPUPS.isEmpty();
+        }
+        if (emptied) {
+            CompactBar.requestImeInsetsRefresh();
+        }
+        return ready;
+    }
+
+    /** True when {@code root} belongs to a popup actively styled by {@link XiaomiGlassHelper}. */
+    public static boolean isManagedPopupRoot(View root) {
+        if (root == null) return false;
+        if (isBehindBarPopupRoot(root)) return true;
+        synchronized (ACTIVE_POPUP_SURFACES) {
+            for (View v : ACTIVE_POPUP_SURFACES) {
+                if (v != null && v.isAttachedToWindow() && v.getRootView() == root) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** True when {@code surface} belongs to a full-height behind-bar popup window. */
+    static boolean isPopupSurfaceBehindBar(View surface) {
+        if (surface == null) return false;
+        View root = surface.getRootView();
+        if (root != null && root.getLayoutParams() instanceof WindowManager.LayoutParams wlp
+                && wlp.type == TYPE_APPLICATION_MEDIA_OVERLAY) {
+            return true;
+        }
+        if (sBehindBarCount == 0) return false;
+        Object raw = surface.getTag(TAG_POPUP_STATE);
+        Object taggedPopup = raw instanceof PopupSurfaceState st ? st.popupRef.get() : null;
+        synchronized (BEHIND_BAR_POPUPS) {
+            pruneInactiveBehindBarPopupsLocked();
+            sBehindBarCount = BEHIND_BAR_POPUPS.size();
+            if (taggedPopup != null && BEHIND_BAR_POPUPS.containsKey(taggedPopup)) {
+                return true;
+            }
+            for (Object p : BEHIND_BAR_POPUPS.keySet()) {
+                if (extractPopupSurface(p) == surface) return true;
+                if (p instanceof PopupWindow pw && pw.getContentView() == surface) return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when {@code root} is a behind-bar popup window decor view (must not be clipped at barTop). */
+    public static boolean isBehindBarPopupRoot(View root) {
+        if (root == null) return false;
+        if (root.getLayoutParams() instanceof WindowManager.LayoutParams wlp
+                && wlp.type == TYPE_APPLICATION_MEDIA_OVERLAY) {
+            return true;
+        }
+        if (sBehindBarCount == 0) return false;
+        synchronized (BEHIND_BAR_POPUPS) {
+            pruneInactiveBehindBarPopupsLocked();
+            sBehindBarCount = BEHIND_BAR_POPUPS.size();
+            for (Object p : BEHIND_BAR_POPUPS.keySet()) {
+                if (p instanceof PopupWindow pw) {
+                    View content = pw.getContentView();
+                    if (content != null && content.getRootView() == root) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void pruneInactiveBehindBarPopupsLocked() {
+        long now = SystemClock.uptimeMillis();
+        Iterator<java.util.Map.Entry<Object, Long>> it = BEHIND_BAR_POPUPS.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Object, Long> e = it.next();
+            Object p = e.getKey();
+            Long registeredAt = e.getValue();
+            if (p == null) {
+                it.remove();
+            } else if (p instanceof PopupWindow pw) {
+                View content = pw.getContentView();
+                boolean alive = pw.isShowing()
+                        || (content != null && content.isAttachedToWindow() && content.isShown());
+                if (!alive && (registeredAt == null || (now - registeredAt) >= BEHIND_BAR_START_GRACE_MS)) {
+                    it.remove();
+                }
+            }
+        }
+    }
+
+    /**
+     * Hides Gboard's keyboard views ({@code inputArea} / {@code candidatesArea} and the panels in
+     * front of them, strictly excluding the HyperOS bottom bar) via {@code setAlpha(0f)} while a
+     * translucent popup is open above them, preserving layout height and keeping the IME-window
+     * backdrop intact.
      */
     static void hideKeyboardForPopup(Object popup, ClassLoader phraseCl) {
         if (popup == null || !isGlassModeOn()) return;
         pruneInactivePopups();
-        ACTIVE_HIDING_POPUPS.add(popup);
+        synchronized (ACTIVE_HIDING_POPUPS) {
+            ACTIVE_HIDING_POPUPS.put(popup, SystemClock.uptimeMillis());
+        }
         applyKeyboardAlphaHidden(phraseCl);
+        XiaomiHyperMaterial.refreshForOverlayState();
+        CompactBar.refreshBarNow();
 
         if (popup instanceof PopupWindow pw) {
             View content = pw.getContentView();
@@ -178,8 +430,16 @@ final class XiaomiGlassHelper {
     }
 
     static void restoreKeyboardForPopup(Object popup) {
+        boolean hadBehindBar = false;
         if (popup != null) {
-            ACTIVE_HIDING_POPUPS.remove(popup);
+            synchronized (ACTIVE_HIDING_POPUPS) {
+                ACTIVE_HIDING_POPUPS.remove(popup);
+            }
+            synchronized (BEHIND_BAR_POPUPS) {
+                hadBehindBar = BEHIND_BAR_POPUPS.remove(popup) != null;
+                pruneInactiveBehindBarPopupsLocked();
+                sBehindBarCount = BEHIND_BAR_POPUPS.size();
+            }
             View surface = extractPopupSurface(popup);
             if (surface != null) {
                 XiaomiHyperMaterial.clearPopupMaterial(surface);
@@ -187,13 +447,34 @@ final class XiaomiGlassHelper {
             }
         }
         pruneInactivePopups();
-        if (ACTIVE_HIDING_POPUPS.isEmpty()) {
+        boolean noneHiding;
+        synchronized (ACTIVE_HIDING_POPUPS) {
+            noneHiding = ACTIVE_HIDING_POPUPS.isEmpty();
+        }
+        if (noneHiding) {
             restoreAllHiddenKeyboards();
         }
+        if (hadBehindBar) {
+            XiaomiHyperMaterial.refreshForOverlayStateNow();
+            CompactBar.requestImeInsetsRefresh();
+        } else {
+            XiaomiHyperMaterial.refreshForOverlayState();
+        }
+        CompactBar.refreshBarNow();
     }
 
     static void restoreAllHiddenKeyboards() {
-        ACTIVE_HIDING_POPUPS.clear();
+        boolean hadAny;
+        synchronized (ACTIVE_HIDING_POPUPS) {
+            hadAny = !ACTIVE_HIDING_POPUPS.isEmpty();
+            ACTIVE_HIDING_POPUPS.clear();
+        }
+        boolean hadBehindBar;
+        synchronized (BEHIND_BAR_POPUPS) {
+            hadBehindBar = !BEHIND_BAR_POPUPS.isEmpty();
+            BEHIND_BAR_POPUPS.clear();
+            sBehindBarCount = 0;
+        }
         synchronized (HIDDEN_KEYBOARD_VIEWS) {
             for (WeakReference<View> ref : HIDDEN_KEYBOARD_VIEWS) {
                 View v = ref.get();
@@ -203,22 +484,40 @@ final class XiaomiGlassHelper {
             }
             HIDDEN_KEYBOARD_VIEWS.clear();
         }
+        if (hadAny || hadBehindBar) {
+            XiaomiHyperMaterial.refreshForOverlayStateNow();
+            if (hadBehindBar) {
+                CompactBar.requestImeInsetsRefresh();
+            }
+            CompactBar.refreshBarNow();
+        }
     }
 
     private static void pruneInactivePopups() {
+        boolean emptied;
+        long now = SystemClock.uptimeMillis();
         synchronized (ACTIVE_HIDING_POPUPS) {
-            Iterator<Object> it = ACTIVE_HIDING_POPUPS.iterator();
+            boolean wasNonEmpty = !ACTIVE_HIDING_POPUPS.isEmpty();
+            Iterator<java.util.Map.Entry<Object, Long>> it = ACTIVE_HIDING_POPUPS.entrySet().iterator();
             while (it.hasNext()) {
-                Object p = it.next();
+                java.util.Map.Entry<Object, Long> e = it.next();
+                Object p = e.getKey();
+                Long registeredAt = e.getValue();
                 if (p == null) {
                     it.remove();
                 } else if (p instanceof PopupWindow pw) {
                     View content = pw.getContentView();
                     boolean alive = pw.isShowing()
                             || (content != null && content.isAttachedToWindow() && content.isShown());
-                    if (!alive) it.remove();
+                    if (!alive && (registeredAt == null || (now - registeredAt) >= BEHIND_BAR_START_GRACE_MS)) {
+                        it.remove();
+                    }
                 }
             }
+            emptied = wasNonEmpty && ACTIVE_HIDING_POPUPS.isEmpty();
+        }
+        if (emptied) {
+            restoreAllHiddenKeyboards();
         }
     }
 
@@ -246,6 +545,7 @@ final class XiaomiGlassHelper {
             if (frameObj instanceof View fv) {
                 inputArea = fv;
             }
+            View content = null;
             InputMethodService ims = XiaomiSlotActions.currentIms();
             if (ims != null) {
                 Dialog dlg = ims.getWindow();
@@ -254,6 +554,7 @@ final class XiaomiGlassHelper {
                 if (decor != null) {
                     if (inputArea == null) inputArea = decor.findViewById(android.R.id.inputArea);
                     candidatesArea = decor.findViewById(android.R.id.candidatesArea);
+                    content = decor.findViewById(android.R.id.content);
                 }
             }
 
@@ -263,8 +564,32 @@ final class XiaomiGlassHelper {
             if (candidatesArea != null) {
                 hideExcludingBar(candidatesArea, bottomArea, bottomView);
             }
+            hidePanelsInFront(content, inputArea, bottomArea, bottomView);
         } catch (Throwable t) {
             Log.w(XiaomiEngineConfig.TAG, "hideKeyboardForPopup failed: " + t);
+        }
+    }
+
+    /**
+     * The shortcut menu and Gboard's other panels are not part of the input area. They lie in a layer
+     * of their own beside it and would show through the clipboard. A floating keyboard lies in that
+     * layer as well; it has its own glass panel and stays as it is.
+     */
+    private static void hidePanelsInFront(View content, View inputArea, View bottomArea, View bottomView) {
+        if (!(content instanceof ViewGroup group) || inputArea == null
+                || !GlassVisualRuntime.isDockedKeyboardVisible(inputArea)) {
+            return;
+        }
+        View keyboardBranch = inputArea;
+        while (keyboardBranch.getParent() != group) {
+            if (!(keyboardBranch.getParent() instanceof View parent)) return;
+            keyboardBranch = parent;
+        }
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child != keyboardBranch) {
+                hideExcludingBar(child, bottomArea, bottomView);
+            }
         }
     }
 
@@ -324,19 +649,7 @@ final class XiaomiGlassHelper {
         try {
             watchSystemBlur(surface.getContext());
             boolean effectiveDark = resolveEffectiveDark(surface, dark);
-            if (popup instanceof PopupWindow pw) {
-                pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                pw.setElevation(0.0f);
-                View content = pw.getContentView();
-                if (content != null && content != surface) {
-                    content.setBackground(null);
-                    content.setElevation(0.0f);
-                }
-            }
-
-            clearClipboardInnerBackgrounds(popup, surface);
-            surface.setBackgroundTintList(null);
-            surface.setElevation(0.0f);
+            clearPopupWrappersAndInner(popup, surface);
 
             boolean floating = isFloatingClipboardPopup(popup);
             float density = surface.getResources().getDisplayMetrics().density;
@@ -351,25 +664,64 @@ final class XiaomiGlassHelper {
             applySurfaceGlass(surface, effectiveDark, topCorner, bottomCorner, !floating, phraseCl);
             tintGlassCards(surface, effectiveDark, 0);
             watchClipboardRecyclerView(popup, surface);
+            CompactBar.refreshBarNow();
 
             if (surface.getTag(TAG_GLASS_HOOKED) == null) {
                 surface.setTag(TAG_GLASS_HOOKED, Boolean.TRUE);
                 surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                     @Override
                     public void onViewAttachedToWindow(View v) {
+                        if (!isGlassModeOn()) {
+                            teardownSurfaceGlass(v);
+                            return;
+                        }
                         ACTIVE_POPUP_SURFACES.add(v);
-                        v.post(() -> refreshPopupSurface(v));
+                        refreshPopupSurface(v);
+                        if (isPopupSurfaceBehindBar(v)) {
+                            XiaomiHyperMaterial.refreshForOverlayStateNow();
+                            CompactBar.requestImeInsetsRefresh();
+                        }
+                        v.post(() -> {
+                            if (!v.isAttachedToWindow()) return;
+                            if (!isGlassModeOn()) {
+                                teardownSurfaceGlass(v);
+                                return;
+                            }
+                            refreshPopupSurface(v);
+                            if (isPopupSurfaceBehindBar(v)) {
+                                XiaomiHyperMaterial.refreshForOverlayStateNow();
+                                CompactBar.requestImeInsetsRefresh();
+                            }
+                            CompactBar.refreshBarNow();
+                        });
                     }
 
                     @Override
                     public void onViewDetachedFromWindow(View v) {
                         ACTIVE_POPUP_SURFACES.remove(v);
+                        Object raw = v.getTag(TAG_POPUP_STATE);
+                        Object p = raw instanceof PopupSurfaceState st ? st.popupRef.get() : null;
+                        if (p != null) {
+                            setPopupBehindBar(p, false);
+                        }
                         XiaomiHyperMaterial.clearPopupMaterial(v);
+                        Drawable bg = v.getBackground();
+                        if (bg instanceof PopupGlassLayer layer) {
+                            layer.release();
+                        }
                     }
                 });
                 surface.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                     if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                        if (!isGlassModeOn()) {
+                            teardownSurfaceGlass(v);
+                            return;
+                        }
                         refreshPopupSurface(v);
+                        if (isPopupSurfaceBehindBar(v) && (b - t) > 0) {
+                            XiaomiHyperMaterial.refreshForOverlayStateNow();
+                            CompactBar.requestImeInsetsRefresh();
+                        }
                     }
                 });
             }
@@ -402,8 +754,17 @@ final class XiaomiGlassHelper {
                 surface.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                     @Override
                     public void onViewAttachedToWindow(View v) {
+                        if (!isGlassModeOn()) {
+                            teardownSurfaceGlass(v);
+                            return;
+                        }
                         ACTIVE_POPUP_SURFACES.add(v);
-                        v.post(() -> refreshPopupSurface(v));
+                        refreshPopupSurface(v);
+                        v.post(() -> {
+                            if (v.isAttachedToWindow()) {
+                                refreshPopupSurface(v);
+                            }
+                        });
                     }
 
                     @Override
@@ -430,20 +791,28 @@ final class XiaomiGlassHelper {
             rv.setTag(TAG_RV_WATCHED, Boolean.TRUE);
             WeakReference<View> surfaceRef = new WeakReference<>(surface);
             rv.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (!isGlassModeOn()) return;
                 View s = surfaceRef.get();
                 if (s != null && v instanceof ViewGroup vg && v.isShown()) {
                     tintVisibleRecyclerChildren(vg, resolveEffectiveDark(s, true));
                 }
             });
             final android.view.ViewTreeObserver.OnScrollChangedListener scrollL = () -> {
+                if (!isGlassModeOn()) return;
                 View s = surfaceRef.get();
                 if (s != null && rv.isShown() && rv.isAttachedToWindow()) {
                     tintVisibleRecyclerChildren(rv, resolveEffectiveDark(s, true));
                 }
             };
             final java.util.concurrent.atomic.AtomicReference<WeakReference<android.view.ViewTreeObserver>> vtoHolder =
-                    new java.util.concurrent.atomic.AtomicReference<>(new WeakReference<>(rv.getViewTreeObserver()));
-            rv.getViewTreeObserver().addOnScrollChangedListener(scrollL);
+                    new java.util.concurrent.atomic.AtomicReference<>(null);
+            if (rv.isAttachedToWindow()) {
+                android.view.ViewTreeObserver initialVto = rv.getViewTreeObserver();
+                if (initialVto.isAlive()) {
+                    initialVto.addOnScrollChangedListener(scrollL);
+                    vtoHolder.set(new WeakReference<>(initialVto));
+                }
+            }
             rv.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 @Override
                 public void onViewAttachedToWindow(View v) {
@@ -454,6 +823,7 @@ final class XiaomiGlassHelper {
                         if (prev != null && prev.isAlive()) {
                             try { prev.removeOnScrollChangedListener(scrollL); } catch (Throwable ignored) { }
                         }
+                        try { vto.removeOnScrollChangedListener(scrollL); } catch (Throwable ignored) { }
                         vto.addOnScrollChangedListener(scrollL);
                         vtoHolder.set(new WeakReference<>(vto));
                     }
@@ -482,8 +852,22 @@ final class XiaomiGlassHelper {
         }
     }
 
+    private static void teardownSurfaceGlass(View surface) {
+        if (surface == null) return;
+        ACTIVE_POPUP_SURFACES.remove(surface);
+        XiaomiHyperMaterial.clearPopupMaterial(surface);
+        Drawable bg = surface.getBackground();
+        if (bg instanceof PopupGlassLayer layer) {
+            layer.release();
+        }
+    }
+
     private static void refreshPopupSurface(View surface) {
         if (surface == null || !surface.isAttachedToWindow()) return;
+        if (!isGlassModeOn()) {
+            teardownSurfaceGlass(surface);
+            return;
+        }
         Object raw = surface.getTag(TAG_POPUP_STATE);
         if (!(raw instanceof PopupSurfaceState st)) return;
         Object popup = st.popupRef.get();
@@ -496,6 +880,9 @@ final class XiaomiGlassHelper {
             topCorner = XiaomiHyperMaterial.TOP_CORNER_DP * density;
             bottomCorner = floating ? topCorner : 0.0f;
             allowShared = !floating;
+        }
+        if (st.isClipboard) {
+            clearPopupWrappersAndInner(popup, surface);
         }
         boolean nowDark = resolveEffectiveDark(surface, true);
         applySurfaceGlass(surface, nowDark, topCorner, bottomCorner, allowShared, st.phraseClRef.get());
@@ -526,7 +913,12 @@ final class XiaomiGlassHelper {
         ensureClipOutline(surface, topCornerPx, bottomCornerPx);
 
         // Prefer XiaomiHyperMaterial so popups match the keyboard & bottom bar identically.
+        // Docked popups over an active docked IME backdrop become transparent (0 double blur/tint).
+        Drawable prevBg = surface.getBackground();
         if (XiaomiHyperMaterial.applyPopupMaterial(surface, dark, topCornerPx, bottomCornerPx)) {
+            if (prevBg instanceof PopupGlassLayer old && surface.getBackground() != prevBg) {
+                old.release();
+            }
             return;
         }
 
@@ -615,22 +1007,65 @@ final class XiaomiGlassHelper {
         return gd;
     }
 
+    private static void clearPopupWrappersAndInner(Object popup, View surface) {
+        if (popup instanceof PopupWindow pw) {
+            Drawable pwBg = pw.getBackground();
+            if (!(pwBg instanceof ColorDrawable cd && cd.getColor() == Color.TRANSPARENT)) {
+                pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            }
+            if (pw.getElevation() != 0.0f) {
+                pw.setElevation(0.0f);
+            }
+            View content = pw.getContentView();
+            if (content != null && content != surface) {
+                clearViewVisualDecor(content);
+            }
+        }
+        if (surface != null) {
+            // Clear any intermediate wrapper between surface and PopupDecorView (incl. post-attach).
+            android.view.ViewParent p = surface.getParent();
+            for (int depth = 0; p instanceof View pv && depth < 6; depth++) {
+                clearViewVisualDecor(pv);
+                p = pv.getParent();
+            }
+            clearClipboardInnerBackgrounds(popup, surface);
+            if (surface.getBackgroundTintList() != null) {
+                surface.setBackgroundTintList(null);
+            }
+            if (surface.getElevation() != 0.0f) {
+                surface.setElevation(0.0f);
+            }
+        }
+    }
+
+    private static void clearViewVisualDecor(View v) {
+        if (v == null) return;
+        if (v.getBackground() != null) {
+            v.setBackground(null);
+        }
+        if (v.getBackgroundTintList() != null) {
+            v.setBackgroundTintList(null);
+        }
+        if (v.getElevation() != 0.0f) {
+            v.setElevation(0.0f);
+        }
+    }
+
     private static void clearClipboardInnerBackgrounds(Object popup, View surface) {
         try {
             Object topNav = XiaomiEngineConfig.getObjectField(popup, "mTopNavigator");
             if (topNav != null) {
                 XiaomiEngineConfig.callMethod(topNav, "setNavigatorBackgroundColor", Color.TRANSPARENT);
-                if (topNav instanceof View navView) {
+                if (topNav instanceof View navView && navView.getBackground() != null) {
                     navView.setBackground(null);
-                    navView.setBackgroundColor(Color.TRANSPARENT);
                 }
             }
             Object rvObj = XiaomiEngineConfig.getObjectField(popup, "mRecyclerView");
-            if (rvObj instanceof View rv) {
+            if (rvObj instanceof View rv && rv.getBackground() != null) {
                 rv.setBackground(null);
             }
             Object springObj = XiaomiEngineConfig.getObjectField(popup, "mSpringBackLayout");
-            if (springObj instanceof View sv) {
+            if (springObj instanceof View sv && sv.getBackground() != null) {
                 sv.setBackground(null);
             }
             clearContainerBackgroundByName(surface, 0);
@@ -644,8 +1079,12 @@ final class XiaomiGlassHelper {
                 || name.equals("clipboard_top_navigator")
                 || name.equals("clipboard_loading")
                 || name.equals("rv_scroll_view"))) {
-            view.setBackground(null);
-            view.setBackgroundTintList(null);
+            if (view.getBackground() != null) {
+                view.setBackground(null);
+            }
+            if (view.getBackgroundTintList() != null) {
+                view.setBackgroundTintList(null);
+            }
         }
         if (view instanceof ViewGroup vg) {
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -708,7 +1147,7 @@ final class XiaomiGlassHelper {
     private static void tintGlassCards(View view, boolean dark, int depth) {
         if (view == null || depth > 12) return;
         String name = entryName(view);
-        if (view.getBackground() != null && view.getId() > 0 && name != null && name.endsWith("item_layout")) {
+        if (view.getBackground() != null && name != null && name.endsWith("item_layout")) {
             applyGlassCardDrawable(view, dark);
         }
         if (view instanceof ViewGroup vg) {
@@ -731,6 +1170,9 @@ final class XiaomiGlassHelper {
                 gd.setColor(cardFill);
                 int strokeW = Math.max(1, Math.round(view.getResources().getDisplayMetrics().density));
                 gd.setStroke(strokeW, borderColor);
+                if (current instanceof RippleDrawable rd) {
+                    rd.setColor(ColorStateList.valueOf(rippleColor));
+                }
                 cached[2] = cardFill;
             }
             return;
@@ -771,48 +1213,57 @@ final class XiaomiGlassHelper {
     // ---- Hidden API Cross-Window Blur Helpers (Cached) ----
 
     private static void ensureHiddenApi() {
-        if (sHiddenApiReady) return;
-        sHiddenApiReady = true;
-        try {
-            HiddenApiBypass.addHiddenApiExemptions("L");
-        } catch (Throwable ignored) { }
+        XiaomiEngineConfig.ensureHiddenApi();
     }
 
-    private static void refreshActivePopups() {
-        MAIN.post(() -> {
-            ArrayList<View> copy;
-            synchronized (ACTIVE_POPUP_SURFACES) {
-                copy = new ArrayList<>(ACTIVE_POPUP_SURFACES);
+    static void refreshActivePopups() {
+        synchronized (ACTIVE_POPUP_SURFACES) {
+            if (ACTIVE_POPUP_SURFACES.isEmpty()) return;
+        }
+        MAIN.post(XiaomiGlassHelper::refreshActivePopupsNow);
+    }
+
+    private static void refreshActivePopupsNow() {
+        ArrayList<View> copy;
+        synchronized (ACTIVE_POPUP_SURFACES) {
+            if (ACTIVE_POPUP_SURFACES.isEmpty()) return;
+            copy = new ArrayList<>(ACTIVE_POPUP_SURFACES);
+        }
+        for (View v : copy) {
+            if (v != null && v.isAttachedToWindow()) {
+                refreshPopupSurface(v);
             }
-            for (View v : copy) {
-                if (v != null && v.isAttachedToWindow()) {
-                    refreshPopupSurface(v);
-                }
-            }
-        });
+        }
     }
 
     private static void watchSystemBlur(Context ctx) {
         if (!sPrefsListenerRegistered) {
-            sPrefsListenerRegistered = true;
-            try {
-                GlassPrefs.get().registerOnSharedPreferenceChangeListener(PREFS_LISTENER);
-            } catch (Throwable ignored) { }
+            synchronized (XiaomiGlassHelper.class) {
+                if (!sPrefsListenerRegistered) {
+                    try {
+                        GlassPrefs.get().registerOnSharedPreferenceChangeListener(PREFS_LISTENER);
+                        sPrefsListenerRegistered = true;
+                    } catch (Throwable ignored) { }
+                }
+            }
         }
         if (sBlurListenerRegistered || ctx == null || Build.VERSION.SDK_INT < 31) return;
-        sBlurListenerRegistered = true;
-        try {
-            WindowManager wm = ctx.getSystemService(WindowManager.class);
-            if (wm != null) {
-                sSystemBlurEnabled = wm.isCrossWindowBlurEnabled();
-                wm.addCrossWindowBlurEnabledListener(enabled -> {
-                    if (sSystemBlurEnabled != enabled) {
-                        sSystemBlurEnabled = enabled;
-                        refreshActivePopups();
-                    }
-                });
-            }
-        } catch (Throwable ignored) { }
+        synchronized (XiaomiGlassHelper.class) {
+            if (sBlurListenerRegistered) return;
+            try {
+                WindowManager wm = ctx.getSystemService(WindowManager.class);
+                if (wm != null) {
+                    sSystemBlurEnabled = wm.isCrossWindowBlurEnabled();
+                    wm.addCrossWindowBlurEnabledListener(enabled -> {
+                        if (sSystemBlurEnabled != enabled) {
+                            sSystemBlurEnabled = enabled;
+                            refreshActivePopups();
+                        }
+                    });
+                    sBlurListenerRegistered = true;
+                }
+            } catch (Throwable ignored) { }
+        }
     }
 
     private static Object getViewRootImpl(View view) {
@@ -902,16 +1353,25 @@ final class XiaomiGlassHelper {
 
     private static String entryName(View view) {
         int id = view.getId();
-        if (id <= 0) return null;
-        String key = System.identityHashCode(view.getResources()) + ":" + id;
-        String cached = ID_NAMES.get(key);
+        if (id == View.NO_ID || id == 0) return null;
+        Resources res = view.getResources();
+        if (res == null) return null;
+        ConcurrentHashMap<Integer, String> map;
+        synchronized (ID_NAMES) {
+            map = ID_NAMES.get(res);
+            if (map == null) {
+                map = new ConcurrentHashMap<>();
+                ID_NAMES.put(res, map);
+            }
+        }
+        String cached = map.get(id);
         if (cached != null) return cached.isEmpty() ? null : cached;
         String name = "";
         try {
-            String resolved = view.getResources().getResourceEntryName(id);
+            String resolved = res.getResourceEntryName(id);
             if (resolved != null) name = resolved;
         } catch (Throwable ignored) { }
-        ID_NAMES.put(key, name);
+        map.putIfAbsent(id, name);
         return name.isEmpty() ? null : name;
     }
 
@@ -968,8 +1428,13 @@ final class XiaomiGlassHelper {
                 int strokeColor,
                 boolean visible) {
             tint.setColor(tintColor);
+            tint.setCornerRadii(new float[]{
+                    topR, topR, topR, topR, bottomR, bottomR, bottomR, bottomR
+            });
             if (bottomR > 0.0f && strokeW > 0 && strokeColor != 0) {
                 tint.setStroke(strokeW, strokeColor);
+            } else {
+                tint.setStroke(0, 0);
             }
             if (nextRadius != radiusPx) {
                 radiusPx = nextRadius;

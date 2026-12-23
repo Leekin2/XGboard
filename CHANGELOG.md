@@ -1,3 +1,36 @@
+# XGboard 1.3
+
+**Kodlar A'dan Z'ye tarandı:** Bu sürüm için modülün bütün kaynak kodu dosya dosya, baştan sona incelendi ve bulunan hatalar düzeltildi.
+
+## Yenilikler
+- **Likit cam tuşlar:** Bütün tuşlar, yuvarlak araç çubuğu düğmeleri ve paneller (emoji, GIF, çıkartma, çeviri, kısayol menüsü) artık kenarları hafif ışıltılı, şeffaf cam. Kenar ışıltısı, tuş köşe yarıçapı ve tuş yazı boyutu ayarlanabilir.
+- **Yaylı tuş animasyonu ve dokunma parıltısı:** Tuşlar basınca hafifçe sıkışıp geri yaylanır (Hafif / Dengeli / Esnek); parmağın altında ve komşu tuşlarda yumuşak bir ışık belirir.
+- **Cam tuş balonları:** Tuş önizlemesi ve uzun basma balonları da şeffaf cam.
+- **Enter ve Ara tuşu rengi:** Varsayılan cam, duvar kağıdı rengi veya 7 renkten biri.
+- **Boşluk tuşu görünümü:** G logosu, normal Gboard veya ses dalgası.
+- **Yeni ince ikonlar:** Araç çubuğu, mikrofon, Shift, Ara ve Enter için; isteğe bağlı renkli Yazma Araçları ikonu.
+- **Düzen seçenekleri:** Üst satırdaki küçük sayı ipuçları gizlenebilir, araç çubuğu düğmeleri mikrofonun yanına alınabilir (Arapça gibi sağdan sola dillerde aynalanır).
+- **Pano alt barın arkasında:** Pano kayıtları artık şeffaf alt barın arkasından akar; bar ikonları okunaklı kalsın diye arkalarında küçük bir cam daire belirir.
+- **Toparlanan ayarlar:** Benzer seçenekler birleştirildi ve alttan açılan bölümlerle dört kartta toplandı; 5 dile çevrildi.
+- **Tablet ve katlanabilir cihazlar:** XGboard cihazın neyi desteklediğini algılar, desteklemediğini kapatır ve nedenini yazar.
+
+## Düzeltmeler
+- **Klavye altındaki büyük boşluk:** 1.2 ile gelen, boşluk tuşu ile alt bar arasındaki fazla boşluk giderildi.
+- **Cam teması anahtarı:** Kapatıp açınca tema hemen geri gelir; açık/koyu değişimi artık klavyenin bir sonraki açılışını beklemez.
+- **Yüzen klavye:** Gri çerçeve kalktı; *Aşağı kaydırarak kapat* artık klavyeyi sürüklemeye karışmaz.
+- **Alt bar ikonları:** Çizgilerin kesiştiği yerlerdeki koyu noktalar giderildi.
+- **Pano sabitleme:** Sabitlemesi kaldırılan kayıt artık yeniden sabitlenmiş görünmez.
+- **Kısayol listesi:** Ekrana sığmadığında artık kaydırılabilir.
+- **Gizlilik:** *Kopyala*, *Kes* ve *Kopyala / Yapıştır* kısayolları şifre alanlarında ve kilit ekranında çalışmaz; *Kopyala / Yapıştır*, uygulamaların hassas olarak işaretlediği metni saklamaz.
+
+## Test durumu
+- HyperOS yüklü bir telefonda Gboard 18.8.4 beta ile ve Android 17 emülatöründe denendi.
+- Yalnızca emülatörde denenenler: Arapça araç çubuğu düzeni, Yinele düğmesi, sesle yazma düğmelerinin ortalanması ve panonun kısayol menüsü üzerinde açılması.
+- Tablette henüz denenmedi.
+- Bir sorun görürseniz ekran görüntüsü, telefon modeli, HyperOS ve Gboard sürümüyle birlikte bildirin.
+
+---
+
 # XGboard 1.1
 
 ## Yenilikler

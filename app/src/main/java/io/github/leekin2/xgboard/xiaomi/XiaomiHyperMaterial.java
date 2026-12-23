@@ -26,6 +26,8 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.os.UserManager;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -34,8 +36,12 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.TextView;
+import io.github.leekin2.xgboard.CompactBar;
+import io.github.leekin2.xgboard.DeviceCapabilities;
 import io.github.leekin2.xgboard.GlassPrefs;
 import io.github.leekin2.xgboard.Prefs;
 import java.lang.ref.WeakReference;
@@ -44,7 +50,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
-import org.lsposed.hiddenapibypass.HiddenApiBypass;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Single authoritative frosted-glass backdrop controller for Gboard and the HyperOS bottom bar.
@@ -72,18 +78,21 @@ public final class XiaomiHyperMaterial {
     private static final WeakHashMap<Drawable, Integer> SAVED_SURFACE_COLORS = new WeakHashMap<>();
     private static final WeakHashMap<View, Drawable> SAVED_WRAPPER_BGS = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> SAVED_WILL_NOT_DRAW = new WeakHashMap<>();
+    private static final WeakHashMap<Resources, ConcurrentHashMap<Integer, Boolean>> BOTTOM_BAR_ID_CACHE =
+            new WeakHashMap<>();
     private static final Set<View> POPUP_HYPER_VIEWS =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     private static final int TAG_DOCKED_ATTACH = 0x7A5A4101;
     private static final int TAG_DOCKED_LAYOUT = 0x7A5A4102;
+    private static final long ZERO_TREE_THROTTLE_MS = 80L;
 
+    private static volatile WeakReference<Session> sPrimarySession = new WeakReference<>(null);
     private static volatile WeakReference<View> sDockedPopupRef;
     private static volatile Runnable sOnActivatedCallback;
     private static volatile Boolean sLastDetectedDark;
     private static volatile boolean sLoggedBottomStrip;
 
-    private static volatile boolean sHiddenApiReady;
     private static volatile boolean sCrossBlurApiMissing;
     private static volatile int sBlurDrawFailures;
     private static final int MAX_BLUR_DRAW_FAILURES = 3;
@@ -102,7 +111,8 @@ public final class XiaomiHyperMaterial {
             (sp, key) -> {
                 if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
                         || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)
-                        || Prefs.GLASS_THEME.equals(key)) {
+                        || Prefs.GLASS_THEME.equals(key) || Prefs.LIQUID_KEYS.equals(key)
+                        || Prefs.KEY_CONTOUR.equals(key) || Prefs.CONTOUR_INTENSITY.equals(key)) {
                     MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
                 }
             };
@@ -228,9 +238,13 @@ public final class XiaomiHyperMaterial {
     public static boolean isActive(View view) {
         if (view == null) return false;
         View root = view.getRootView();
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.decor() == root) {
+            return primary.active && primary.backdrop() != null;
+        }
         synchronized (SESSIONS) {
             for (Session s : SESSIONS.values()) {
-                if (s != null && s.active && s.decor() == root && s.backdrop != null) {
+                if (s != null && s.active && s.decor() == root && s.backdrop() != null) {
                     return true;
                 }
             }
@@ -242,10 +256,14 @@ public final class XiaomiHyperMaterial {
     public static boolean isCoveringBar(View view) {
         if (view == null) return false;
         View root = view.getRootView();
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.decor() == root) {
+            return primary.active && primary.coversBottomBar && primary.backdrop() != null;
+        }
         synchronized (SESSIONS) {
             for (Session s : SESSIONS.values()) {
                 if (s != null && s.active && s.coversBottomBar && s.decor() == root
-                        && s.backdrop != null) {
+                        && s.backdrop() != null) {
                     return true;
                 }
             }
@@ -258,15 +276,52 @@ public final class XiaomiHyperMaterial {
         if (window == null) return false;
         synchronized (SESSIONS) {
             Session s = SESSIONS.get(window);
-            return s != null && s.active && s.backdrop != null;
+            return s != null && s.active && s.backdrop() != null;
         }
     }
 
     /** True when any IME window currently displays a HyperMaterial backdrop. */
     public static boolean isAnyActive() {
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.active && primary.backdrop() != null) {
+            return true;
+        }
         synchronized (SESSIONS) {
             for (Session s : SESSIONS.values()) {
-                if (s != null && s.active && s.backdrop != null) {
+                if (s != null && s.active && s.backdrop() != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** True when an active session currently classifies the keyboard as truly floating. */
+    public static boolean isFloatingKeyboardActive() {
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.active && primary.backdrop() != null) {
+            return !primary.lastDocked;
+        }
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS.values()) {
+                if (s != null && s.active && s.backdrop() != null && !s.lastDocked) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** True when an active docked IME backdrop currently covers both the keyboard and bottom bar. */
+    public static boolean hasActiveDockedBackdrop() {
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.active && primary.coversBottomBar && primary.lastDocked
+                && primary.backdrop() != null) {
+            return true;
+        }
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS.values()) {
+                if (s != null && s.active && s.coversBottomBar && s.lastDocked && s.backdrop() != null) {
                     return true;
                 }
             }
@@ -275,25 +330,188 @@ public final class XiaomiHyperMaterial {
     }
 
     /**
-     * Returns the authoritative active keyboard theme polarity detected from Gboard's rendered
-     * theme surface color ({@code true} = dark, {@code false} = light), or {@code null} if unknown.
+     * Returns the pixel height from the screen bottom to the docked keyboard's top edge using the
+     * live {@code kbRoot} geometry (with {@link #findVisibleContentTopY} tightening, never the
+     * popup-overridden {@code lastTop}). Returns {@code 0} when unavailable, inactive, or floating.
      */
-    public static Boolean getDetectedDarkMode(View anyView) {
-        if (anyView != null) {
-            View root = anyView.getRootView();
+    public static int getDockedKeyboardHeightFromScreenBottomPx() {
+        try {
+            Session s = sPrimarySession.get();
+            if (s == null || !s.active || !s.lastDocked || s.trackFloatingDrag) {
+                return 0;
+            }
+            FrameLayout decor = s.decor();
+            if (decor == null || !decor.isAttachedToWindow()) {
+                return 0;
+            }
+            int decorW = decor.getWidth();
+            int decorH = decor.getHeight();
+            if (decorW <= 0 || decorH <= 0) {
+                return 0;
+            }
+            View kbRoot = resolveKeyboardRoot(decor, s);
+            if (kbRoot == null || !kbRoot.isAttachedToWindow() || !kbRoot.isShown()
+                    || kbRoot.getWidth() <= 0 || kbRoot.getHeight() <= 0) {
+                return 0;
+            }
+
+            int[] decorLoc = new int[2];
+            int[] kbLoc = new int[2];
+            int[] decScreenLoc = new int[2];
+            decor.getLocationInWindow(decorLoc);
+            kbRoot.getLocationInWindow(kbLoc);
+
+            int kbTop = kbLoc[1] - decorLoc[1];
+            int kbW = kbRoot.getWidth();
+            int kbH = kbRoot.getHeight();
+            int kbBottom = kbTop + kbH;
+
+            if (kbTop <= 8 && kbH >= decorH - 8) {
+                int contentTop = findVisibleContentTopY(kbRoot, decorLoc[1], decorH);
+                if (contentTop > 8 && contentTop < kbBottom - 8) {
+                    kbTop = contentTop;
+                    kbH = kbBottom - kbTop;
+                }
+            }
+
+            float density = decor.getResources().getDisplayMetrics().density;
+            int liveBarH = CompactBar.getLiveBarHeightPx();
+            int navInset = readNavBottomInset(decor);
+            SharedPreferences prefs = GlassPrefs.get();
+            DeviceCapabilities caps = DeviceCapabilities.of(decor.getContext());
+            int userPadPx = Math.round(Prefs.effectiveInt(prefs, Prefs.BOTTOM_PADDING) * density);
+            boolean tallTabletTaskbar = caps.isTablet && navInset > Math.round(40.0f * density);
+            int dockedBottomReserve = (tallTabletTaskbar && liveBarH > 0)
+                    ? (liveBarH + navInset + userPadPx)
+                    : (Math.max(liveBarH, navInset) + userPadPx);
+            int effectiveFloor = Math.max(0, decorH - dockedBottomReserve);
+
+            boolean narrowWidth = kbW < decorW - 16;
+            boolean bottomFloating = kbBottom < effectiveFloor - Math.round(24.0f * density);
+            boolean highFloating = kbBottom < effectiveFloor - Math.round(FLOATING_BOTTOM_GAP_DP * density);
+            if (highFloating || (narrowWidth && bottomFloating)) {
+                return 0;
+            }
+
+            int screenH = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    WindowManager wm = decor.getContext().getSystemService(WindowManager.class);
+                    if (wm != null) {
+                        screenH = wm.getMaximumWindowMetrics().getBounds().height();
+                    }
+                } catch (Throwable ignored) { }
+            }
+            if (screenH <= 0) {
+                screenH = decor.getResources().getDisplayMetrics().heightPixels;
+            }
+
+            decor.getLocationOnScreen(decScreenLoc);
+            int decorBottomOnScreen = decScreenLoc[1] + decorH;
+            int effectiveScreenBottom = Math.max(screenH, decorBottomOnScreen);
+            int kbTopOnScreen = decScreenLoc[1] + Math.max(0, kbTop);
+            int heightFromBottom = effectiveScreenBottom - kbTopOnScreen;
+            return heightFromBottom > 0 ? heightFromBottom : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static boolean hasActiveDockedBackdropCovering(View surface) {
+        if (surface == null) return hasActiveDockedBackdrop();
+        Session target = null;
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.active && primary.coversBottomBar && primary.lastDocked
+                && primary.backdrop() != null) {
+            target = primary;
+        } else {
             synchronized (SESSIONS) {
                 for (Session s : SESSIONS.values()) {
-                    if (s != null && s.decor() == root && s.detectedDark != null) {
-                        return s.detectedDark;
+                    if (s != null && s.active && s.coversBottomBar && s.lastDocked && s.backdrop() != null) {
+                        target = s;
+                        break;
                     }
                 }
             }
         }
-        return sLastDetectedDark;
+        if (target == null) return false;
+        FrameLayout decor = target.decor();
+        if (decor == null || !decor.isAttachedToWindow()) return false;
+        if (!surface.isAttachedToWindow() || surface.getHeight() <= 0) return true;
+        try {
+            surface.getLocationOnScreen(target.popLoc);
+            decor.getLocationOnScreen(target.decScreenLoc);
+            int popTopY = target.popLoc[1] - target.decScreenLoc[1];
+            return popTopY >= -8;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /**
+     * Returns the active top corner radius in pixels for {@code window}'s backdrop (or {@code 0f}
+     * if no backdrop is active for that window).
+     */
+    public static float getActiveCornerRadiusPx(Window window) {
+        if (window == null) return 0.0f;
+        synchronized (SESSIONS) {
+            Session s = SESSIONS.get(window);
+            if (s != null && s.active && s.lastCornerPx > 0.0f) {
+                return s.lastCornerPx;
+            }
+        }
+        return 0.0f;
+    }
+
+    /**
+     * Returns the active top corner radius in pixels for the IME window owning {@code anyView}
+     * (or {@code 0f} if no backdrop is active for that window).
+     */
+    public static float getActiveCornerRadiusPx(View anyView) {
+        if (anyView == null) return 0.0f;
+        View root = anyView.getRootView();
+        Session primary = sPrimarySession.get();
+        if (primary != null && primary.decor() == root) {
+            return primary.active && primary.lastCornerPx > 0.0f ? primary.lastCornerPx : 0.0f;
+        }
+        synchronized (SESSIONS) {
+            for (Session s : SESSIONS.values()) {
+                if (s != null && s.active && s.decor() == root && s.lastCornerPx > 0.0f) {
+                    return s.lastCornerPx;
+                }
+            }
+        }
+        return 0.0f;
+    }
+
+    /**
+     * Returns the authoritative active keyboard theme polarity detected from Gboard's rendered
+     * theme surface color ({@code true} = dark, {@code false} = light), or {@code null} if unknown
+     * or no HyperMaterial session is active.
+     */
+    public static Boolean getDetectedDarkMode(View anyView) {
+        if (anyView != null) {
+            View root = anyView.getRootView();
+            Session primary = sPrimarySession.get();
+            if (primary != null && primary.decor() == root) {
+                if (primary.active && primary.detectedDark != null) {
+                    return primary.detectedDark;
+                }
+            } else {
+                synchronized (SESSIONS) {
+                    for (Session s : SESSIONS.values()) {
+                        if (s != null && s.active && s.decor() == root && s.detectedDark != null) {
+                            return s.detectedDark;
+                        }
+                    }
+                }
+            }
+        }
+        return isAnyActive() ? sLastDetectedDark : null;
     }
 
     public static Boolean getDetectedDarkMode() {
-        return sLastDetectedDark;
+        return isAnyActive() ? sLastDetectedDark : null;
     }
 
     /** Backward-compatible 3-arg overload. */
@@ -350,15 +568,36 @@ public final class XiaomiHyperMaterial {
             s = SESSIONS.get(window);
         }
         if (s == null) return;
-        s.detachPreDraw();
-        if (s.backdrop != null) {
-            s.backdrop.setBlurVisible(false);
-            if (s.backdrop.getVisibility() != View.GONE) {
-                s.backdrop.setVisibility(View.GONE);
+        boolean wasActive = s.active;
+        s.detachWatchers();
+        HyperMaterialBackdrop backdrop = s.backdrop();
+        if (backdrop != null) {
+            backdrop.desiredVisibility = View.GONE;
+            backdrop.setBlurVisible(false);
+            if (backdrop.getVisibility() != View.GONE) {
+                backdrop.setVisibility(View.GONE);
             }
         }
         s.active = false;
         s.coversBottomBar = false;
+        s.lastPopupVisible = false;
+        s.lastHiddenForBehindBar = false;
+        s.trackFloatingDrag = false;
+        if (sPrimarySession.get() == s) {
+            sPrimarySession = new WeakReference<>(null);
+        }
+        if (!isAnyActive()) {
+            sLastDetectedDark = null;
+        }
+        if (wasActive) {
+            XiaomiGlassHelper.refreshActivePopups();
+        }
+    }
+
+    /** Synchronously tears down glass for {@code window} (e.g. fullscreen / candidates-only). */
+    public static void disable(Window window) {
+        if (window == null) return;
+        deactivate(window);
     }
 
     /** Triggers an immediate material/geometry sync from CompactBar or preference changes. */
@@ -477,8 +716,9 @@ public final class XiaomiHyperMaterial {
         }
 
         SharedPreferences prefs = GlassPrefs.get();
-        boolean glassOn = prefs == null || prefs.getBoolean(Prefs.GLASS, true);
-        boolean barGlassOn = prefs == null || prefs.getBoolean(Prefs.BAR_GLASS, true);
+        DeviceCapabilities caps = DeviceCapabilities.of(decor.getContext());
+        boolean glassOn = Prefs.isEffectiveEnabled(prefs, Prefs.GLASS, caps);
+        boolean barGlassOn = Prefs.isEffectiveEnabled(prefs, Prefs.BAR_GLASS, caps);
         if (!glassOn || !isSupported(ime) || isFailedWindow(window)) {
             deactivate(window);
             return false;
@@ -494,32 +734,47 @@ public final class XiaomiHyperMaterial {
         boolean kbVisible = kbRoot != null && kbRoot.isAttachedToWindow() && kbRoot.isShown()
                 && kbRoot.getWidth() > 0 && kbRoot.getHeight() > 0;
 
+        boolean hasBottomBar = caps.supportsBarGlass && CompactBar.isBottomBarActive();
+        boolean effectiveBarGlass = barGlassOn && hasBottomBar;
+
         View dockedPopup = sDockedPopupRef != null ? sDockedPopupRef.get() : null;
-        boolean popupVisible = barGlassOn && dockedPopup != null
+        boolean popupVisible = effectiveBarGlass && dockedPopup != null
                 && dockedPopup.isAttachedToWindow() && dockedPopup.isShown()
                 && dockedPopup.getHeight() > 0 && dockedPopup.getWidth() > 0;
 
         if (!kbVisible && !popupVisible) {
-            if (s.backdrop != null) {
-                s.backdrop.setBlurVisible(false);
-                setVisibilitySafe(decor, s.backdrop, View.GONE);
+            boolean wasActive = s.active;
+            HyperMaterialBackdrop curBackdrop = s.backdrop();
+            if (curBackdrop != null) {
+                curBackdrop.setBlurVisible(false);
+                setVisibilitySafe(decor, curBackdrop, View.GONE);
             }
             s.active = false;
             s.coversBottomBar = false;
+            s.lastPopupVisible = false;
+            s.lastHiddenForBehindBar = false;
+            s.trackFloatingDrag = false;
+            s.kbRootRef = null;
+            s.detachPreDraw();
+            if (wasActive) {
+                XiaomiGlassHelper.refreshActivePopups();
+            }
             // Claim HyperMaterial while IME is still measuring so legacy fallback does not stack.
             return !s.failed;
         }
 
         float density = decor.getResources().getDisplayMetrics().density;
-        float cornerPx = TOP_CORNER_DP * density;
+        float baseCornerPx = TOP_CORNER_DP * density;
         decor.getLocationInWindow(s.decorLoc);
 
         int targetLeft;
         int targetTop;
         int targetW;
         int targetH;
-        boolean docked;
+        boolean flatBottom;
         boolean coversBar;
+        boolean trackFloatingDrag = false;
+        boolean topTightened = false;
 
         if (kbVisible) {
             kbRoot.getLocationInWindow(s.kbLoc);
@@ -535,36 +790,50 @@ public final class XiaomiHyperMaterial {
                 if (contentTop > 8 && contentTop < kbBottom - 8) {
                     kbTop = contentTop;
                     kbH = kbBottom - kbTop;
+                    topTightened = true;
                 }
             }
 
-            boolean floatingOrOneHanded = (kbW < decorW - 16)
-                    || (kbBottom < decorH - Math.round(FLOATING_BOTTOM_GAP_DP * density));
+            int liveBarH = CompactBar.getLiveBarHeightPx();
+            int navInset = readNavBottomInset(decor);
+            int userPadPx = Math.round(Prefs.effectiveInt(prefs, Prefs.BOTTOM_PADDING) * density);
+            boolean tallTabletTaskbar = caps.isTablet && navInset > Math.round(40.0f * density);
+            int dockedBottomReserve = (tallTabletTaskbar && liveBarH > 0)
+                    ? (liveBarH + navInset + userPadPx)
+                    : (Math.max(liveBarH, navInset) + userPadPx);
+            int effectiveFloor = Math.max(0, decorH - dockedBottomReserve);
+
+            boolean narrowWidth = kbW < decorW - 16;
+            boolean bottomFloating = kbBottom < effectiveFloor - Math.round(24.0f * density);
+            boolean highFloating = kbBottom < effectiveFloor - Math.round(FLOATING_BOTTOM_GAP_DP * density);
+            boolean floatingOrOneHanded = narrowWidth || highFloating;
 
             if (floatingOrOneHanded) {
-                docked = false;
+                // Only round bottom corners & attach drag watcher when genuinely lifted off the
+                // docked floor (keeps One-Handed and side-padded tablet keyboards flat at bottom).
+                boolean trulyFloating = bottomFloating;
+                flatBottom = !trulyFloating;
+                trackFloatingDrag = trulyFloating;
                 coversBar = false;
                 targetLeft = Math.max(0, kbLeft);
                 targetTop = Math.max(0, kbTop);
                 targetW = Math.max(0, Math.min(kbW, decorW - targetLeft));
                 targetH = Math.max(0, Math.min(kbH, decorH - targetTop));
             } else {
-                docked = true;
+                flatBottom = true;
                 int topY = Math.max(0, kbTop);
                 if (popupVisible) {
-                    int[] popScreen = new int[2];
-                    int[] decScreen = new int[2];
-                    dockedPopup.getLocationOnScreen(popScreen);
-                    decor.getLocationOnScreen(decScreen);
-                    int popTopY = popScreen[1] - decScreen[1];
-                    if (popTopY >= 0 && popTopY < decorH - 8) {
-                        topY = popTopY;
+                    dockedPopup.getLocationOnScreen(s.popLoc);
+                    decor.getLocationOnScreen(s.decScreenLoc);
+                    int popTopY = s.popLoc[1] - s.decScreenLoc[1];
+                    if (popTopY >= -8 && popTopY < decorH - 8) {
+                        topY = Math.max(0, popTopY);
                     }
                 }
                 targetLeft = 0;
                 targetTop = topY;
                 targetW = decorW;
-                if (barGlassOn) {
+                if (effectiveBarGlass) {
                     coversBar = true;
                     targetH = Math.max(0, decorH - targetTop);
                 } else {
@@ -575,37 +844,57 @@ public final class XiaomiHyperMaterial {
             }
         } else {
             // kbRoot temporarily hidden while docked clipboard popup is open: preserve continuous glass.
-            docked = true;
+            flatBottom = true;
             coversBar = true;
-            int[] popScreen = new int[2];
-            int[] decScreen = new int[2];
-            dockedPopup.getLocationOnScreen(popScreen);
-            decor.getLocationOnScreen(decScreen);
-            targetLeft = Math.max(0, popScreen[0] - decScreen[0]);
-            targetTop = Math.max(0, popScreen[1] - decScreen[1]);
-            targetW = Math.min(decorW - targetLeft, Math.max(dockedPopup.getWidth(), decorW));
+            dockedPopup.getLocationOnScreen(s.popLoc);
+            decor.getLocationOnScreen(s.decScreenLoc);
+            targetLeft = Math.max(0, s.popLoc[0] - s.decScreenLoc[0]);
+            targetTop = Math.max(0, s.popLoc[1] - s.decScreenLoc[1]);
+            targetW = Math.max(0, Math.min(decorW - targetLeft, Math.max(dockedPopup.getWidth(), decorW)));
             targetH = Math.max(0, decorH - targetTop);
         }
 
         if (targetW <= 0 || targetH <= 0) {
-            if (s.backdrop != null) {
-                s.backdrop.setBlurVisible(false);
-                setVisibilitySafe(decor, s.backdrop, View.GONE);
+            boolean wasActive = s.active;
+            HyperMaterialBackdrop curBackdrop = s.backdrop();
+            if (curBackdrop != null) {
+                curBackdrop.setBlurVisible(false);
+                setVisibilitySafe(decor, curBackdrop, View.GONE);
             }
             s.active = false;
             s.coversBottomBar = false;
+            s.lastPopupVisible = false;
+            s.lastHiddenForBehindBar = false;
+            s.trackFloatingDrag = false;
+            s.detachPreDraw();
+            if (wasActive) {
+                XiaomiGlassHelper.refreshActivePopups();
+            }
             return !s.failed;
         }
 
+        // Cap corner radius on slim physical-keyboard suggestion strips (~44-56dp) to avoid pill distortion.
+        float cornerPx = Math.min(baseCornerPx, targetH * 0.35f);
+        boolean docked = flatBottom;
+
+        boolean prevActive = s.active;
+        boolean prevCoversBar = s.coversBottomBar;
+        boolean prevDocked = s.lastDocked;
+        boolean prevPopupVisible = s.lastPopupVisible;
+        boolean prevHiddenForBehindBar = s.lastHiddenForBehindBar;
+        boolean prevEverApplied = s.everApplied;
+        boolean prevDark = s.lastDark;
+
         // Detect REAL active keyboard theme BEFORE zeroing surfaces (fixes white-on-light mismatch).
-        boolean dark = detectActiveDarkMode(kbRoot, s);
+        boolean dark = detectActiveDarkMode(kbVisible ? kbRoot : null, s);
         int blurStrength = readBlurStrength(prefs);
         int opacityPct = readOpacityPercent(prefs);
         int radiusPx = computeBlurRadiusPx(decor.getContext(), blurStrength);
         boolean blurNow = sCrossWindowBlurEnabled && radiusPx > 0;
 
-        HyperMaterialBackdrop backdrop = s.backdrop;
+        HyperMaterialBackdrop backdrop = s.backdrop();
         boolean newlyCreated = false;
+        boolean boundsChanged = false;
         if (backdrop == null || backdrop.getParent() != decor) {
             if (decor.isInLayout()) {
                 s.scheduleDeferredSync(decor);
@@ -616,18 +905,19 @@ public final class XiaomiHyperMaterial {
             }
             backdrop = new HyperMaterialBackdrop(ime, cornerPx, docked);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    targetW, targetH, Gravity.TOP | Gravity.START);
+                    targetW, targetH, Gravity.TOP | Gravity.LEFT);
             lp.leftMargin = targetLeft;
             lp.topMargin = targetTop;
             decor.addView(backdrop, 0, lp);
             backdrop.setElevation(0.0f);
-            s.backdrop = backdrop;
+            s.backdropRef = new WeakReference<>(backdrop);
             s.lastLeft = targetLeft;
             s.lastTop = targetTop;
             s.lastWidth = targetW;
             s.lastHeight = targetH;
             s.lastDocked = docked;
             newlyCreated = true;
+            boundsChanged = true;
         } else {
             if (decor.indexOfChild(backdrop) != 0) {
                 s.scheduleReorderToBack(decor, backdrop);
@@ -641,50 +931,84 @@ public final class XiaomiHyperMaterial {
                 s.lastWidth = targetW;
                 s.lastHeight = targetH;
                 s.applyBoundsSafe(decor, backdrop, targetLeft, targetTop, targetW, targetH);
+                boundsChanged = true;
             }
         }
 
-        backdrop.updateShape(dark, cornerPx, docked, opacityPct, blurNow);
-        boolean wasHidden = backdrop.getVisibility() != View.VISIBLE;
-        if (wasHidden) {
+        boolean behindBarReady = effectiveBarGlass && XiaomiGlassHelper.isPopupBehindBarReady();
+        boolean visualTopContourOwnsRim = docked && kbVisible && !popupVisible && !behindBarReady
+                && !topTightened
+                && KEYBOARD_ROOT_TAG.equals(kbRoot.getTag())
+                && isUserUnlocked(decor.getContext())
+                && !XiaomiGlassHelper.isKeyboardHiddenForPopup()
+                && Prefs.isEffectiveEnabled(prefs, Prefs.LIQUID_KEYS, caps)
+                && Prefs.isEffectiveEnabled(prefs, Prefs.KEY_CONTOUR, caps)
+                && Prefs.effectiveInt(prefs, Prefs.CONTOUR_INTENSITY) > 0;
+
+        if (!trackFloatingDrag) {
+            if (backdrop.getTranslationX() != 0.0f) backdrop.setTranslationX(0.0f);
+            if (backdrop.getTranslationY() != 0.0f) backdrop.setTranslationY(0.0f);
+        }
+        backdrop.updateShape(dark, cornerPx, docked, opacityPct, blurNow, visualTopContourOwnsRim);
+        boolean wasHidden = backdrop.getVisibility() != View.VISIBLE
+                || backdrop.desiredVisibility != View.VISIBLE;
+        boolean restoredFromBehindBar = !behindBarReady && s.lastHiddenForBehindBar;
+        boolean needMaterial = false;
+
+        if (behindBarReady) {
+            // Full-height TYPE_APPLICATION_MEDIA_OVERLAY (mSubLayer=-1) popup renders the single
+            // continuous glass sheet + scrolling cards behind sBottomView; hide IME backdrop so
+            // only floating bottom bar icons remain visible on the IME window (0 double blur/tint).
+            backdrop.setBlurVisible(false);
+            setVisibilitySafe(decor, backdrop, View.INVISIBLE);
+            s.lastHiddenForBehindBar = true;
+            if (prevEverApplied && prevDark != dark) {
+                s.lastDark = dark;
+            }
+        } else {
+            s.lastHiddenForBehindBar = false;
             setVisibilitySafe(decor, backdrop, View.VISIBLE);
-        }
 
-        boolean needMaterial = newlyCreated || wasHidden || onShow || s.needsReattach
-                || s.lastDark != dark || s.lastRadiusPx != radiusPx
-                || s.lastOpacityPct != opacityPct || s.lastBlurEnabled != blurNow
-                || s.lastDocked != docked;
-        if (needMaterial) {
-            boolean stateChanged = !s.everApplied || s.lastDark != dark
-                    || s.lastRadiusPx != radiusPx || s.lastOpacityPct != opacityPct
-                    || s.lastBlurEnabled != blurNow || s.coversBottomBar != coversBar;
-            boolean applied = applyBackdropMaterial(
-                    backdrop, dark, radiusPx, opacityPct, cornerPx, docked, blurNow, s);
-            if (!applied) {
-                if (s.needsReattach && !s.failed) {
-                    // Do NOT clear keyboard surfaces or mark active until material is applied.
-                    s.scheduleDeferredSync(backdrop);
-                    return !s.failed;
+            needMaterial = newlyCreated || wasHidden || restoredFromBehindBar || onShow
+                    || s.needsReattach || s.lastDark != dark || s.lastRadiusPx != radiusPx
+                    || s.lastOpacityPct != opacityPct || s.lastBlurEnabled != blurNow
+                    || s.lastDocked != docked || s.lastRimSuppressed != visualTopContourOwnsRim
+                    || Math.abs(s.lastCornerPx - cornerPx) > 0.5f;
+            if (needMaterial) {
+                boolean stateChanged = !s.everApplied || s.lastDark != dark
+                        || s.lastRadiusPx != radiusPx || s.lastOpacityPct != opacityPct
+                        || s.lastBlurEnabled != blurNow || s.coversBottomBar != coversBar;
+                boolean applied = applyBackdropMaterial(
+                        backdrop, dark, radiusPx, opacityPct, cornerPx, docked, blurNow,
+                        visualTopContourOwnsRim, wasHidden || restoredFromBehindBar, s);
+                if (!applied) {
+                    if (s.needsReattach && !s.failed) {
+                        // Do NOT clear keyboard surfaces or mark active until material is applied.
+                        s.scheduleDeferredSync(backdrop);
+                        return !s.failed;
+                    }
+                    triggerSessionFallback(s, window, "backdrop material unavailable", false);
+                    return false;
                 }
-                triggerSessionFallback(s, window, "backdrop material unavailable", false);
-                return false;
-            }
-            s.lastDark = dark;
-            s.lastRadiusPx = radiusPx;
-            s.lastOpacityPct = opacityPct;
-            s.lastBlurEnabled = blurNow;
-            s.lastDocked = docked;
-            if (stateChanged) {
-                s.everApplied = true;
-                int tintHex = computeBackdropTintColor(dark, opacityPct, blurNow);
-                Log.i(XiaomiEngineConfig.TAG,
-                        "hyper material active: mode=sf-cross-blur, dark=" + dark
-                                + ", wmBlur=" + sCrossWindowBlurEnabled
-                                + ", rect=" + targetLeft + "," + targetTop
-                                + " " + targetW + "x" + targetH + ", r=" + radiusPx
-                                + ", opacity=" + opacityPct
-                                + ", tint=#" + Integer.toHexString(tintHex)
-                                + ", barGlass=" + barGlassOn + ", coversBar=" + coversBar);
+                s.lastDark = dark;
+                s.lastRadiusPx = radiusPx;
+                s.lastOpacityPct = opacityPct;
+                s.lastBlurEnabled = blurNow;
+                s.lastDocked = docked;
+                s.lastRimSuppressed = visualTopContourOwnsRim;
+                s.lastCornerPx = cornerPx;
+                if (stateChanged) {
+                    s.everApplied = true;
+                    int tintHex = computeBackdropTintColor(dark, opacityPct, blurNow);
+                    Log.i(XiaomiEngineConfig.TAG,
+                            "hyper material active: mode=sf-cross-blur, dark=" + dark
+                                    + ", wmBlur=" + sCrossWindowBlurEnabled
+                                    + ", rect=" + targetLeft + "," + targetTop
+                                    + " " + targetW + "x" + targetH + ", r=" + radiusPx
+                                    + ", opacity=" + opacityPct
+                                    + ", tint=#" + Integer.toHexString(tintHex)
+                                    + ", barGlass=" + barGlassOn + ", coversBar=" + coversBar);
+                }
             }
         }
 
@@ -708,33 +1032,86 @@ public final class XiaomiHyperMaterial {
             }
         } catch (Throwable ignored) { }
 
+        boolean themeChanged = prevEverApplied && prevDark != dark;
+        boolean popupStateChanged = prevPopupVisible != popupVisible;
+        boolean behindBarChanged = prevHiddenForBehindBar != behindBarReady;
+        boolean backdropCoverageChanged = !prevActive || prevCoversBar != coversBar || prevDocked != docked;
+        boolean becameActive = !prevActive || prevCoversBar != coversBar || popupStateChanged
+                || behindBarChanged || themeChanged;
+        boolean becameVisible = !behindBarReady && (wasHidden || restoredFromBehindBar);
+
         if (kbVisible) {
-            clearContainerSurfaces(decor, kbRoot, backdrop, coversBar, s);
+            int kbChildren = kbRoot instanceof ViewGroup vg ? vg.getChildCount() : 0;
+            long nowMs = SystemClock.uptimeMillis();
+            boolean shouldZeroTree = onShow || newlyCreated || boundsChanged || needMaterial
+                    || becameActive || becameVisible || kbChildren != s.lastZeroChildCount
+                    || (nowMs - s.lastZeroTreeMs) >= ZERO_TREE_THROTTLE_MS;
+            clearContainerSurfaces(decor, kbRoot, backdrop, coversBar, s, shouldZeroTree);
+            if (shouldZeroTree) {
+                s.lastZeroTreeMs = nowMs;
+                s.lastZeroChildCount = kbChildren;
+            } else {
+                s.scheduleTrailingZeroTree(decor);
+            }
+        } else if (coversBar) {
+            clearNavBackground(decor, backdrop, s);
         }
-        if (coversBar) {
+        s.trackFloatingDrag = trackFloatingDrag;
+        if (!coversBar) {
+            restoreInputViewNavDraw(s);
+            restoreNavBackground(s);
+        }
+        if (coversBar || trackFloatingDrag) {
             s.ensurePreDrawAttached(decor);
         } else {
             s.detachPreDraw();
-            restoreInputViewNavDraw(s);
         }
 
-        boolean becameActive = !s.active || s.coversBottomBar != coversBar;
+        s.hideShadowOf(kbVisible && !KEYBOARD_ROOT_TAG.equals(kbRoot.getTag()) ? kbRoot : null);
         s.active = true;
         s.coversBottomBar = coversBar;
-        if (becameActive || newlyCreated || wasHidden) {
+        s.lastPopupVisible = popupVisible;
+        sPrimarySession = new WeakReference<>(s);
+        if (becameActive || newlyCreated || becameVisible) {
             Runnable cb = sOnActivatedCallback;
             if (cb != null) {
                 try { cb.run(); } catch (Throwable ignored) { }
             }
         }
+        if (backdropCoverageChanged || themeChanged) {
+            XiaomiGlassHelper.refreshActivePopups();
+        }
         return true;
     }
 
-    private static void setVisibilitySafe(FrameLayout decor, View view, int visibility) {
-        if (view == null || view.getVisibility() == visibility) return;
+    private static int readNavBottomInset(View v) {
+        if (v == null) return 0;
+        try {
+            WindowInsets wi = v.getRootWindowInsets();
+            if (wi == null) return 0;
+            return wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static boolean isUserUnlocked(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            UserManager um = ctx.getSystemService(UserManager.class);
+            return um == null || um.isUserUnlocked();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static void setVisibilitySafe(FrameLayout decor, HyperMaterialBackdrop view, int visibility) {
+        if (view == null) return;
+        view.desiredVisibility = visibility;
+        if (view.getVisibility() == visibility) return;
         if (decor != null && (decor.isInLayout() || view.isInLayout())) {
             view.post(() -> {
-                if (view.getVisibility() != visibility) {
+                if (view.desiredVisibility == visibility && view.getVisibility() != visibility) {
                     view.setVisibility(visibility);
                 }
             });
@@ -774,9 +1151,11 @@ public final class XiaomiHyperMaterial {
             float cornerPx,
             boolean docked,
             boolean blurEnabled,
+            boolean suppressRim,
+            boolean restoredVisible,
             Session session) {
         // SurfaceFlinger cross-window GPU blur (BackgroundBlurDrawable) + airy luminous frost
-        // gradient + 22dp specular rim. Always honors opacityPct even when blur is disabled.
+        // gradient + single-owner 22dp specular rim. Always honors opacityPct even when blur is off.
         Object root = getViewRootImpl(backdrop);
         if (root == null) {
             session.needsReattach = true;
@@ -787,7 +1166,7 @@ public final class XiaomiHyperMaterial {
         int tintColor = computeBackdropTintColor(dark, opacityPct, blurEnabled);
         int frostTop = computeFrostTopColor(dark, opacityPct, blurEnabled);
         int frostBottom = computeFrostBottomColor(dark, opacityPct, blurEnabled);
-        int rimColor = computeRimColor(dark, opacityPct, blurEnabled);
+        int rimColor = suppressRim ? 0 : computeRimColor(dark, opacityPct, blurEnabled);
         float strokePx = Math.max(1.0f, backdrop.getResources().getDisplayMetrics().density);
         float bottomCorner = docked ? 0.0f : cornerPx;
         Runnable onDrawFailure = buildBlurFailureHandler(session);
@@ -808,7 +1187,8 @@ public final class XiaomiHyperMaterial {
                 }
                 return false;
             }
-            boolean reEnabled = !existing.isBlurActive() && blurEnabled;
+            boolean reEnabled = (!existing.isBlurActive() || !existing.isVisible() || restoredVisible)
+                    && blurEnabled;
             existing.update(radiusPx, tintColor, frostTop, frostBottom, rimColor,
                     cornerPx, strokePx, blurEnabled);
             backdrop.invalidate();
@@ -881,14 +1261,28 @@ public final class XiaomiHyperMaterial {
         boolean blurEnabled = sCrossWindowBlurEnabled && radiusPx > 0;
 
         boolean docked = bottomCornerPx <= 0.0f;
-        if (docked && isAnyActive() && (prefs == null || prefs.getBoolean(Prefs.BAR_GLASS, true))) {
+        boolean behindBar = XiaomiGlassHelper.isPopupSurfaceBehindBar(surface);
+        DeviceCapabilities popCaps = DeviceCapabilities.of(surface.getContext());
+        if (docked && !behindBar && hasActiveDockedBackdropCovering(surface) && popCaps.supportsBarGlass
+                && Prefs.isEffectiveEnabled(prefs, Prefs.BAR_GLASS, popCaps)) {
             releaseSurfaceLayer(surface);
-            surface.setBackground(new ColorDrawable(Color.TRANSPARENT));
+            Drawable curBg = surface.getBackground();
+            if (!(curBg instanceof ColorDrawable cd && cd.getColor() == Color.TRANSPARENT)) {
+                surface.setBackground(new ColorDrawable(Color.TRANSPARENT));
+            }
             bindDockedPopup(surface);
             if (POPUP_HYPER_VIEWS.add(surface)) {
                 Log.i(XiaomiEngineConfig.TAG, "popup glass mode: hyper-shared-backdrop (dark=" + dark + ")");
             }
             return true;
+        }
+
+        if (behindBar) {
+            View curDocked = sDockedPopupRef != null ? sDockedPopupRef.get() : null;
+            if (curDocked == surface) {
+                sDockedPopupRef = null;
+                detachDockedListeners(surface);
+            }
         }
 
         Object root = getViewRootImpl(surface);
@@ -938,7 +1332,8 @@ public final class XiaomiHyperMaterial {
         }
         if (POPUP_HYPER_VIEWS.add(surface)) {
             Log.i(XiaomiEngineConfig.TAG,
-                    "popup glass mode: hyper-sf-blur (radius=" + radiusPx + ", dark=" + dark + ")");
+                    "popup glass mode: hyper-sf-blur (behindBar=" + behindBar
+                            + ", radius=" + radiusPx + ", dark=" + dark + ")");
         }
         return true;
     }
@@ -977,6 +1372,21 @@ public final class XiaomiHyperMaterial {
             surface.addOnAttachStateChangeListener(attachL);
         }
         MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
+        CompactBar.refreshBarNow();
+    }
+
+    /** Refreshes backdrop rim & bottom-bar continuity when a translucent overlay popup toggles. */
+    static void refreshForOverlayState() {
+        MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
+    }
+
+    /** Synchronously refreshes backdrop visibility & rim on the main thread (0-flash popup handoff). */
+    static void refreshForOverlayStateNow() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshAllSessions();
+        } else {
+            MAIN.post(XiaomiHyperMaterial::refreshAllSessions);
+        }
     }
 
     private static void detachDockedListeners(View surface) {
@@ -1028,7 +1438,47 @@ public final class XiaomiHyperMaterial {
     // ---- Active Theme Detection (from real rendered Gboard surfaces) ----
 
     private static boolean detectActiveDarkMode(View kbRoot, Session s) {
+        int sysUiModeNight = readSystemUiModeNight();
+        int ctxUiModeNight = readViewUiModeNight(s.decor());
+        int effectiveUiModeNight = sysUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                ? sysUiModeNight
+                : ctxUiModeNight;
+
+        boolean sysChanged = effectiveUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                && s.lastUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                && effectiveUiModeNight != s.lastUiModeNight;
+        boolean ctxChanged = ctxUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                && s.lastContextUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                && ctxUiModeNight != s.lastContextUiModeNight;
+        boolean uiModeChanged = sysChanged || ctxChanged;
+
+        if (effectiveUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED) {
+            s.lastUiModeNight = effectiveUiModeNight;
+        }
+        if (ctxUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED) {
+            s.lastContextUiModeNight = ctxUiModeNight;
+        }
+        if (uiModeChanged) {
+            // Live day/night mode transition: invalidate stale polarity & pre-zeroed surface cache
+            // so already-transparent or reused surfaces immediately follow the new theme.
+            s.detectedDark = null;
+            sLastDetectedDark = null;
+            synchronized (SAVED_SURFACE_COLORS) {
+                SAVED_SURFACE_COLORS.clear();
+            }
+            s.scheduleUiModeRecheck(s.decor());
+        }
+
         if (kbRoot != null) {
+            // Primary authoritative signal: live rendered key letter TextView color inside
+            // Gboard's keyboard body (never alpha-zeroed by us; always matches real light/dark
+            // letters across live uimode switches, fixed custom themes, and Incognito mode).
+            Boolean keyTextDark = detectKeyTextDarkMode(kbRoot);
+            if (keyTextDark != null) {
+                s.detectedDark = keyTextDark;
+                sLastDetectedDark = keyTextDark;
+                return keyTextDark;
+            }
             Integer bodyColor = findSurfaceSolidColor(kbRoot, ".keyboard-body-area", 0);
             if (bodyColor == null) {
                 bodyColor = resolveDrawableSolidColor(kbRoot.getBackground());
@@ -1040,12 +1490,69 @@ public final class XiaomiHyperMaterial {
                 return dark;
             }
         }
-        boolean sysNight = isSystemNightMode();
-        if (s.detectedDark == null) {
-            s.detectedDark = sysNight;
-            sLastDetectedDark = sysNight;
+
+        if (kbRoot == null && !uiModeChanged && s.detectedDark != null) {
+            return s.detectedDark;
         }
+
+        boolean sysNight = effectiveUiModeNight != Configuration.UI_MODE_NIGHT_UNDEFINED
+                ? (effectiveUiModeNight == Configuration.UI_MODE_NIGHT_YES)
+                : isSystemNightMode();
+        s.detectedDark = sysNight;
+        sLastDetectedDark = sysNight;
         return sysNight;
+    }
+
+    private static Boolean detectKeyTextDarkMode(View kbRoot) {
+        if (kbRoot == null) return null;
+        View scope = findVisibleByTag(kbRoot, ".keyboard-body-area", false, 0);
+        if (scope == null) scope = kbRoot;
+        int[] votes = new int[2]; // [0] = dark-keyboard (bright text), [1] = light-keyboard (dark text)
+        sampleKeyLabelTextVotes(scope, votes, 0);
+        int total = votes[0] + votes[1];
+        if (total == 0) return null;
+        if (votes[0] > votes[1]) return Boolean.TRUE;
+        if (votes[1] > votes[0]) return Boolean.FALSE;
+        return null;
+    }
+
+    private static void sampleKeyLabelTextVotes(View view, int[] votes, int depth) {
+        if (view == null || depth > 12 || (votes[0] + votes[1]) >= 5) return;
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0.25f) return;
+        if (isBottomBarNode(view)) return;
+        Object tag = view.getTag();
+        if (tag instanceof String ts) {
+            if (ts.contains(".keyboard-header-area")
+                    || ts.startsWith(".candidates-area")
+                    || ts.contains(".for-action-key")
+                    || ts.contains(".for-space-key")
+                    || ts.contains(".sub-label")
+                    || ts.contains("sub_label")
+                    || ts.contains(".secondary")) {
+                return;
+            }
+        }
+        if (view instanceof TextView tv) {
+            CharSequence txt = tv.getText();
+            if (txt != null && txt.length() == 1 && Character.isLetterOrDigit(txt.charAt(0))) {
+                int color = tv.getCurrentTextColor();
+                if (Color.alpha(color) >= 0x80) {
+                    float lum = Color.luminance(color | 0xFF000000);
+                    if (lum > 0.52f) {
+                        votes[0]++;
+                    } else if (lum < 0.42f) {
+                        votes[1]++;
+                    }
+                }
+            }
+            return;
+        }
+        if (view instanceof ViewGroup vg) {
+            int n = vg.getChildCount();
+            for (int i = 0; i < n && (votes[0] + votes[1]) < 5; i++) {
+                sampleKeyLabelTextVotes(vg.getChildAt(i), votes, depth + 1);
+            }
+        }
     }
 
     private static Integer findSurfaceSolidColor(View view, String tagContains, int depth) {
@@ -1072,10 +1579,8 @@ public final class XiaomiHyperMaterial {
         if (raw == null || depth > 16) return null;
         Drawable d = unwrapSurfaceDrawable(raw);
         if (d == null) return null;
-        synchronized (SAVED_SURFACE_COLORS) {
-            Integer cached = SAVED_SURFACE_COLORS.get(d);
-            if (cached != null) return cached;
-        }
+        // Always probe live non-transparent color first so in-place Gboard theme/incognito
+        // changes are detected immediately; never synthesize opaque black from alpha-0 drawables.
         Integer extracted = extractSolidColor(d);
         if (extracted == null && d instanceof LayerDrawable ld && !(d instanceof RippleDrawable)) {
             int n = ld.getNumberOfLayers();
@@ -1090,8 +1595,11 @@ public final class XiaomiHyperMaterial {
             synchronized (SAVED_SURFACE_COLORS) {
                 SAVED_SURFACE_COLORS.put(d, extracted);
             }
+            return extracted;
         }
-        return extracted;
+        synchronized (SAVED_SURFACE_COLORS) {
+            return SAVED_SURFACE_COLORS.get(d);
+        }
     }
 
     private static Integer extractSolidColor(Drawable d) {
@@ -1106,17 +1614,41 @@ public final class XiaomiHyperMaterial {
                 int c = csl.getColorForState(gd.getState(), csl.getDefaultColor());
                 return Color.alpha(c) > 0 ? (c | 0xFF000000) : null;
             }
+            int[] colors = gd.getColors();
+            if (colors != null) {
+                for (int c : colors) {
+                    if (Color.alpha(c) > 0) {
+                        return c | 0xFF000000;
+                    }
+                }
+            }
         }
         return null;
     }
 
-    private static boolean isSystemNightMode() {
+    private static int readSystemUiModeNight() {
         try {
-            return (Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES;
-        } catch (Throwable ignored) {
-            return false;
-        }
+            Resources sysRes = Resources.getSystem();
+            if (sysRes != null) {
+                return sysRes.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            }
+        } catch (Throwable ignored) { }
+        return Configuration.UI_MODE_NIGHT_UNDEFINED;
+    }
+
+    private static int readViewUiModeNight(View view) {
+        if (view == null) return Configuration.UI_MODE_NIGHT_UNDEFINED;
+        try {
+            Resources res = view.getResources();
+            if (res != null) {
+                return res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            }
+        } catch (Throwable ignored) { }
+        return Configuration.UI_MODE_NIGHT_UNDEFINED;
+    }
+
+    private static boolean isSystemNightMode() {
+        return readSystemUiModeNight() == Configuration.UI_MODE_NIGHT_YES;
     }
 
     // ---- Surface Background Zeroing & Restoration ----
@@ -1144,13 +1676,33 @@ public final class XiaomiHyperMaterial {
         return name.contains("TranslucentKeytop");
     }
 
-    private static void clearContainerSurfaces(
-            FrameLayout decor, View kbRoot, View backdrop, boolean suppressNavDraw, Session s) {
-        if (suppressNavDraw) {
-            View navBg = decor.findViewById(android.R.id.navigationBarBackground);
-            if (navBg != null && navBg != backdrop) {
-                clearViewBackground(navBg);
+    private static void clearNavBackground(FrameLayout decor, View backdrop, Session s) {
+        View navBg = decor.findViewById(android.R.id.navigationBarBackground);
+        if (navBg != null && navBg != backdrop) {
+            if (s != null) {
+                s.navBgRef = new WeakReference<>(navBg);
             }
+            clearViewBackground(navBg);
+        }
+    }
+
+    private static void restoreNavBackground(Session s) {
+        View navBg = s != null && s.navBgRef != null ? s.navBgRef.get() : null;
+        if (navBg == null) return;
+        Drawable orig;
+        synchronized (SAVED_WRAPPER_BGS) {
+            orig = SAVED_WRAPPER_BGS.remove(navBg);
+        }
+        if (orig != null && navBg.getBackground() == null) {
+            try { navBg.setBackground(orig); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void clearContainerSurfaces(
+            FrameLayout decor, View kbRoot, View backdrop, boolean suppressNavDraw, Session s,
+            boolean runZeroTree) {
+        if (suppressNavDraw) {
+            clearNavBackground(decor, backdrop, s);
         }
         View cur = kbRoot;
         while (cur != null && cur != decor) {
@@ -1167,7 +1719,9 @@ public final class XiaomiHyperMaterial {
             }
             cur = cur.getParent() instanceof View p ? p : null;
         }
-        zeroSurfaceTree(decor, backdrop, 0);
+        if (runZeroTree) {
+            zeroSurfaceTree(decor, backdrop, 0);
+        }
     }
 
     private static void suppressInputViewNavDraw(View inputView) {
@@ -1216,7 +1770,7 @@ public final class XiaomiHyperMaterial {
         }
     }
 
-    static boolean isBottomBarSubtree(View view) {
+    static boolean isBottomBarNode(View view) {
         if (view == null) return false;
         String cls = view.getClass().getName();
         if (cls.contains("miui.inputmethod") || cls.contains("MiuiBottom")
@@ -1224,21 +1778,49 @@ public final class XiaomiHyperMaterial {
             return true;
         }
         int id = view.getId();
-        if (id != View.NO_ID && id > 0) {
-            try {
-                String entry = view.getResources().getResourceEntryName(id);
-                if (entry != null && (entry.contains("miui_bottom") || entry.contains("ime_bottom")
-                        || entry.equals("input_bottom_view"))) {
-                    return true;
+        if (id != View.NO_ID && id != 0) {
+            Resources res = view.getResources();
+            if (res != null) {
+                ConcurrentHashMap<Integer, Boolean> map;
+                synchronized (BOTTOM_BAR_ID_CACHE) {
+                    map = BOTTOM_BAR_ID_CACHE.get(res);
+                    if (map == null) {
+                        map = new ConcurrentHashMap<>();
+                        BOTTOM_BAR_ID_CACHE.put(res, map);
+                    }
                 }
-            } catch (Throwable ignored) { }
+                Boolean cached = map.get(id);
+                if (cached != null) {
+                    return cached;
+                }
+                boolean match = false;
+                try {
+                    String entry = res.getResourceEntryName(id);
+                    if (entry != null && (entry.contains("miui_bottom")
+                            || entry.contains("ime_bottom")
+                            || entry.startsWith("input_bottom_"))) {
+                        match = true;
+                    }
+                } catch (Throwable ignored) { }
+                map.putIfAbsent(id, match);
+                return match;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isBottomBarSubtree(View view) {
+        View cur = view;
+        for (int depth = 0; cur != null && depth < 6; depth++) {
+            if (isBottomBarNode(cur)) return true;
+            cur = cur.getParent() instanceof View p ? p : null;
         }
         return false;
     }
 
     private static void zeroSurfaceTree(View view, View backdrop, int depth) {
         if (view == null || view == backdrop || depth > 20) return;
-        if (isBottomBarSubtree(view)) return;
+        if (isBottomBarNode(view)) return;
 
         Object tag = view.getTag();
         if (tag instanceof String s && isThemeSurfaceTag(s)) {
@@ -1440,11 +2022,24 @@ public final class XiaomiHyperMaterial {
         synchronized (SESSIONS) {
             s = SESSIONS.remove(window);
         }
+        boolean wasActive = s != null && s.active;
         if (s != null) {
+            if (sPrimarySession.get() == s) {
+                sPrimarySession = new WeakReference<>(null);
+            }
             s.dispose();
         }
         if (!isAnyActive()) {
+            sLastDetectedDark = null;
+            XiaomiEngineConfig.clearExplicitNightMode();
             restoreAllSurfaces();
+        }
+        if (wasActive) {
+            Runnable cb = sOnActivatedCallback;
+            if (cb != null) {
+                try { cb.run(); } catch (Throwable ignored) { }
+            }
+            XiaomiGlassHelper.refreshActivePopups();
         }
     }
 
@@ -1515,6 +2110,14 @@ public final class XiaomiHyperMaterial {
                 if (iv != null && !iv.willNotDraw()) {
                     iv.setWillNotDraw(true);
                 }
+                View navBg = s.navBgRef != null ? s.navBgRef.get() : null;
+                if (navBg != null && navBg.getBackground() != null) {
+                    clearViewBackground(navBg);
+                }
+                CompactBar.ensureBarTransparentPreDrawFromBackdrop();
+            }
+            if (s.active && s.trackFloatingDrag && s.backdrop() != null) {
+                syncFloatingPositionPreDraw(s);
             }
             return true;
         };
@@ -1523,14 +2126,47 @@ public final class XiaomiHyperMaterial {
         s.watching = true;
     }
 
+    /** Zero-layout GPU position tracking while dragging a floating keyboard (e.g. on tablets). */
+    private static void syncFloatingPositionPreDraw(Session s) {
+        FrameLayout decor = s.decor();
+        View kbRoot = s.kbRootRef != null ? s.kbRootRef.get() : null;
+        HyperMaterialBackdrop backdrop = s.backdrop();
+        if (decor == null || kbRoot == null || backdrop == null
+                || !kbRoot.isAttachedToWindow() || !kbRoot.isShown()) {
+            return;
+        }
+        decor.getLocationInWindow(s.decorLoc);
+        kbRoot.getLocationInWindow(s.kbLoc);
+        int curLeft = Math.max(0, s.kbLoc[0] - s.decorLoc[0]);
+        int curTop = Math.max(0, s.kbLoc[1] - s.decorLoc[1]);
+        int curW = Math.max(0, Math.min(kbRoot.getWidth(), decor.getWidth() - curLeft));
+        int curH = Math.max(0, Math.min(kbRoot.getHeight(), decor.getHeight() - curTop));
+        if (curW <= 0 || curH <= 0) return;
+
+        if (Math.abs(curW - s.lastWidth) < 2 && Math.abs(curH - s.lastHeight) < 2) {
+            float dx = curLeft - s.lastLeft;
+            float dy = curTop - s.lastTop;
+            if (Math.abs(backdrop.getTranslationX() - dx) >= 0.5f) {
+                backdrop.setTranslationX(dx);
+            }
+            if (Math.abs(backdrop.getTranslationY() - dy) >= 0.5f) {
+                backdrop.setTranslationY(dy);
+            }
+        } else {
+            s.scheduleDeferredSync(decor);
+        }
+    }
+
     private static View resolveKeyboardRoot(View decor, Session s) {
         View cached = s.kbRootRef != null ? s.kbRootRef.get() : null;
-        if (cached != null && cached.isAttachedToWindow() && cached.getVisibility() == View.VISIBLE) {
+        if (cached != null && cached.isAttachedToWindow() && cached.isShown()
+                && cached.getWidth() > 0 && cached.getHeight() > 0) {
             if (cached.getTag() instanceof String t && !isKeytopTag(t)
                     && t.contains(FLOATING_KEYBOARD_ROOT_TAG)) {
                 return cached;
             }
         }
+        s.kbRootRef = null;
         View found = findVisibleByTag(decor, KEYBOARD_ROOT_TAG, true, 0);
         if (found == null) {
             found = findVisibleByTag(decor, KEYBOARD_ROOT_TAG, false, 0);
@@ -1546,9 +2182,9 @@ public final class XiaomiHyperMaterial {
     }
 
     private static View findVisibleByTag(View view, String tag, boolean exact, int depth) {
-        if (view == null || depth > 20) return null;
-        if (view.getVisibility() == View.VISIBLE && view.getTag() instanceof String t
-                && !isKeytopTag(t)) {
+        if (view == null || depth > 20 || view.getVisibility() != View.VISIBLE) return null;
+        if (view.getWidth() > 0 && view.getHeight() > 0
+                && view.getTag() instanceof String t && !isKeytopTag(t)) {
             if (exact ? tag.equals(t) : t.contains(tag)) {
                 return view;
             }
@@ -1595,9 +2231,7 @@ public final class XiaomiHyperMaterial {
     // ---- Reflection & System Properties ----
 
     private static void ensureHiddenApi() {
-        if (sHiddenApiReady) return;
-        sHiddenApiReady = true;
-        try { HiddenApiBypass.addHiddenApiExemptions("L"); } catch (Throwable ignored) { }
+        XiaomiEngineConfig.ensureHiddenApi();
     }
 
     private static Object getViewRootImpl(View view) {
@@ -1682,13 +2316,16 @@ public final class XiaomiHyperMaterial {
         final WeakReference<FrameLayout> decorRef;
         final int[] kbLoc = new int[2];
         final int[] decorLoc = new int[2];
+        final int[] popLoc = new int[2];
+        final int[] decScreenLoc = new int[2];
 
         WeakReference<View> kbRootRef;
         WeakReference<View> inputViewRef;
+        WeakReference<View> navBgRef;
         WeakReference<Runnable> fallbackRef;
         WeakReference<ViewTreeObserver> vtoRef;
 
-        HyperMaterialBackdrop backdrop;
+        WeakReference<HyperMaterialBackdrop> backdropRef;
         ViewTreeObserver.OnGlobalLayoutListener layoutListener;
         ViewTreeObserver.OnPreDrawListener preDrawListener;
         boolean watching;
@@ -1696,17 +2333,31 @@ public final class XiaomiHyperMaterial {
         boolean updating;
         boolean active;
         boolean coversBottomBar;
+        boolean trackFloatingDrag;
+        WeakReference<View> shadowHiddenRef;
+        int savedAmbientShadow;
+        int savedSpotShadow;
         boolean everApplied;
         boolean failed;
         boolean needsReattach;
         boolean deferredSyncPosted;
+        boolean uiModeRecheckPosted;
+        boolean trailingZeroPosted;
         boolean resizePosted;
         boolean reorderPosted;
+        long lastZeroTreeMs;
+        int lastZeroChildCount = -1;
 
         Boolean detectedDark;
+        int lastUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
+        int lastContextUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
         boolean lastDark;
         boolean lastBlurEnabled = true;
         boolean lastDocked = true;
+        boolean lastPopupVisible;
+        boolean lastHiddenForBehindBar;
+        boolean lastRimSuppressed;
+        float lastCornerPx = -1.0f;
         int lastLeft = -1;
         int lastTop = -1;
         int lastWidth = -1;
@@ -1724,6 +2375,30 @@ public final class XiaomiHyperMaterial {
             return decorRef.get();
         }
 
+        HyperMaterialBackdrop backdrop() {
+            return backdropRef != null ? backdropRef.get() : null;
+        }
+
+        /**
+         * The floating keyboard throws a shadow meant for a solid body; through glass it shows up as
+         * a grey frame. Hides it for {@code root} and gives it back to the previous one.
+         */
+        void hideShadowOf(View root) {
+            View prev = shadowHiddenRef != null ? shadowHiddenRef.get() : null;
+            if (prev == root) return;
+            if (prev != null) {
+                prev.setOutlineAmbientShadowColor(savedAmbientShadow);
+                prev.setOutlineSpotShadowColor(savedSpotShadow);
+            }
+            shadowHiddenRef = root != null ? new WeakReference<>(root) : null;
+            if (root != null) {
+                savedAmbientShadow = root.getOutlineAmbientShadowColor();
+                savedSpotShadow = root.getOutlineSpotShadowColor();
+                root.setOutlineAmbientShadowColor(Color.TRANSPARENT);
+                root.setOutlineSpotShadowColor(Color.TRANSPARENT);
+            }
+        }
+
         void scheduleDeferredSync(View host) {
             if (deferredSyncPosted || host == null) return;
             deferredSyncPosted = true;
@@ -1733,6 +2408,36 @@ public final class XiaomiHyperMaterial {
             });
         }
 
+        void scheduleUiModeRecheck(FrameLayout decor) {
+            if (uiModeRecheckPosted || decor == null) return;
+            uiModeRecheckPosted = true;
+            Runnable recheck = () -> {
+                FrameLayout d = decor();
+                if (active && d != null && d.isAttachedToWindow()) {
+                    updateSession(this, false);
+                }
+            };
+            decor.postDelayed(recheck, 180L);
+            decor.postDelayed(() -> {
+                uiModeRecheckPosted = false;
+                recheck.run();
+            }, 450L);
+        }
+
+        void scheduleTrailingZeroTree(FrameLayout decor) {
+            if (trailingZeroPosted || decor == null) return;
+            trailingZeroPosted = true;
+            decor.postDelayed(() -> {
+                trailingZeroPosted = false;
+                FrameLayout d = decor();
+                HyperMaterialBackdrop bd = backdrop();
+                if (active && d != null && d.isAttachedToWindow() && bd != null) {
+                    zeroSurfaceTree(d, bd, 0);
+                    lastZeroTreeMs = SystemClock.uptimeMillis();
+                }
+            }, ZERO_TREE_THROTTLE_MS);
+        }
+
         void applyBoundsSafe(
                 FrameLayout decor, HyperMaterialBackdrop view, int left, int top, int width, int height) {
             if (decor.isInLayout() || view.isInLayout()) {
@@ -1740,7 +2445,7 @@ public final class XiaomiHyperMaterial {
                 resizePosted = true;
                 view.post(() -> {
                     resizePosted = false;
-                    if (backdrop != view || !view.isAttachedToWindow()) return;
+                    if (backdrop() != view || !view.isAttachedToWindow()) return;
                     writeBounds(view, lastLeft, lastTop, lastWidth, lastHeight);
                 });
             } else {
@@ -1750,12 +2455,14 @@ public final class XiaomiHyperMaterial {
 
         private static void writeBounds(
                 HyperMaterialBackdrop view, int left, int top, int width, int height) {
+            if (view.getTranslationX() != 0.0f) view.setTranslationX(0.0f);
+            if (view.getTranslationY() != 0.0f) view.setTranslationY(0.0f);
             ViewGroup.LayoutParams raw = view.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams lp) {
                 if (lp.leftMargin != left || lp.topMargin != top
                         || lp.width != width || lp.height != height
-                        || lp.gravity != (Gravity.TOP | Gravity.START)) {
-                    lp.gravity = Gravity.TOP | Gravity.START;
+                        || lp.gravity != (Gravity.TOP | Gravity.LEFT)) {
+                    lp.gravity = Gravity.TOP | Gravity.LEFT;
                     lp.leftMargin = left;
                     lp.topMargin = top;
                     lp.width = width;
@@ -1764,7 +2471,7 @@ public final class XiaomiHyperMaterial {
                 }
             } else {
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        width, height, Gravity.TOP | Gravity.START);
+                        width, height, Gravity.TOP | Gravity.LEFT);
                 lp.leftMargin = left;
                 lp.topMargin = top;
                 view.setLayoutParams(lp);
@@ -1776,7 +2483,7 @@ public final class XiaomiHyperMaterial {
             reorderPosted = true;
             decor.post(() -> {
                 reorderPosted = false;
-                if (backdrop != view || view.getParent() != decor) return;
+                if (backdrop() != view || view.getParent() != decor) return;
                 if (decor.indexOfChild(view) != 0) {
                     decor.removeView(view);
                     decor.addView(view, 0);
@@ -1833,14 +2540,23 @@ public final class XiaomiHyperMaterial {
         void dispose() {
             active = false;
             coversBottomBar = false;
+            lastPopupVisible = false;
+            lastHiddenForBehindBar = false;
+            trackFloatingDrag = false;
+            uiModeRecheckPosted = false;
+            detectedDark = null;
+            lastUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
+            lastContextUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
             detachWatchers();
-            if (backdrop != null) {
-                backdrop.release();
-                if (backdrop.getParent() instanceof ViewGroup p) {
-                    p.removeView(backdrop);
+            hideShadowOf(null);
+            HyperMaterialBackdrop bd = backdrop();
+            if (bd != null) {
+                bd.release();
+                if (bd.getParent() instanceof ViewGroup p) {
+                    p.removeView(bd);
                 }
-                backdrop = null;
             }
+            backdropRef = null;
         }
     }
 
@@ -1850,6 +2566,7 @@ public final class XiaomiHyperMaterial {
         private final RectF rimRect = new RectF();
         private float cornerPx;
         private boolean docked;
+        int desiredVisibility = View.VISIBLE;
         BackdropGlassLayer crossBlurLayer;
 
         HyperMaterialBackdrop(Context context, float cornerPx, boolean docked) {
@@ -1907,9 +2624,14 @@ public final class XiaomiHyperMaterial {
         }
 
         void updateShape(
-                boolean dark, float newCornerPx, boolean newDocked, int opacityPct, boolean blurOn) {
+                boolean dark,
+                float newCornerPx,
+                boolean newDocked,
+                int opacityPct,
+                boolean blurOn,
+                boolean suppressRim) {
             boolean changed = false;
-            int color = computeRimColor(dark, opacityPct, blurOn);
+            int color = suppressRim ? 0 : computeRimColor(dark, opacityPct, blurOn);
             if (rimPaint.getColor() != color) {
                 rimPaint.setColor(color);
                 changed = true;
@@ -1967,6 +2689,9 @@ public final class XiaomiHyperMaterial {
         private boolean blurDrawBroken;
         private int lastShaderTop = Integer.MIN_VALUE;
         private int lastShaderBottom = Integer.MIN_VALUE;
+        private int lastRimShaderTop = Integer.MIN_VALUE;
+        private float lastRimShaderCorner = -1.0f;
+        private int lastRimShaderColor = Integer.MIN_VALUE;
 
         BackdropGlassLayer(
                 Drawable sfBlur,
@@ -2017,7 +2742,7 @@ public final class XiaomiHyperMaterial {
                 float newCornerPx,
                 float newStrokePx,
                 boolean showBlur) {
-            this.blurActive = showBlur && sfBlur != null && newRadiusPx > 0;
+            this.blurActive = showBlur && !blurDrawBroken && sfBlur != null && newRadiusPx > 0;
             if (sfBlur != null) {
                 ensureBlurDrawableMethods(sfBlur);
                 if (this.radiusPx != newRadiusPx) {
@@ -2037,7 +2762,7 @@ public final class XiaomiHyperMaterial {
                         }
                     } catch (Throwable ignored) { }
                 }
-                try { sfBlur.setVisible(this.blurActive, false); } catch (Throwable ignored) { }
+                try { sfBlur.setVisible(this.blurActive && !blurDrawBroken, false); } catch (Throwable ignored) { }
             } else {
                 this.radiusPx = newRadiusPx;
                 this.cornerPx = newCornerPx;
@@ -2050,6 +2775,9 @@ public final class XiaomiHyperMaterial {
                 this.lastShaderBottom = Integer.MIN_VALUE;
             }
             this.strokePx = newStrokePx;
+            if (rimPaint.getColor() != newRimColor) {
+                lastRimShaderColor = Integer.MIN_VALUE;
+            }
             rimPaint.setColor(newRimColor);
             rimPaint.setStrokeWidth(newStrokePx);
             invalidateSelf();
@@ -2070,13 +2798,14 @@ public final class XiaomiHyperMaterial {
             }
             lastShaderTop = Integer.MIN_VALUE;
             lastShaderBottom = Integer.MIN_VALUE;
+            lastRimShaderTop = Integer.MIN_VALUE;
         }
 
         @Override
         public boolean setVisible(boolean visible, boolean restart) {
             boolean changed = super.setVisible(visible, restart);
             if (sfBlur != null) {
-                try { sfBlur.setVisible(visible && blurActive, restart); } catch (Throwable ignored) { }
+                try { sfBlur.setVisible(visible && blurActive && !blurDrawBroken, restart); } catch (Throwable ignored) { }
             }
             return changed;
         }
@@ -2122,8 +2851,28 @@ public final class XiaomiHyperMaterial {
                 canvas.drawRoundRect(fillRect, cornerPx, cornerPx, frostPaint);
             }
 
-            if (Color.alpha(rimPaint.getColor()) > 0) {
+            int rimCol = rimPaint.getColor();
+            if (Color.alpha(rimCol) > 0) {
                 float half = strokePx * 0.5f;
+                if (docked) {
+                    // Top-only specular rim fading out smoothly after the 22dp top corners so
+                    // vertical side edges never bleed down into the bottom bar or display corners.
+                    if (lastRimShaderTop != b.top
+                            || Math.abs(lastRimShaderCorner - cornerPx) > 0.5f
+                            || lastRimShaderColor != rimCol) {
+                        lastRimShaderTop = b.top;
+                        lastRimShaderCorner = cornerPx;
+                        lastRimShaderColor = rimCol;
+                        float fadeSpan = Math.max(8.0f, cornerPx * 1.45f);
+                        rimPaint.setShader(new LinearGradient(
+                                0, b.top, 0, b.top + fadeSpan,
+                                new int[]{rimCol, rimCol, Color.TRANSPARENT},
+                                new float[]{0f, 0.45f, 1f},
+                                Shader.TileMode.CLAMP));
+                    }
+                } else if (rimPaint.getShader() != null) {
+                    rimPaint.setShader(null);
+                }
                 float rimBottom = docked ? b.bottom + cornerPx + strokePx : b.bottom - half;
                 rimRect.set(b.left + half, b.top + half, b.right - half, rimBottom);
                 canvas.drawRoundRect(rimRect, cornerPx, cornerPx, rimPaint);
