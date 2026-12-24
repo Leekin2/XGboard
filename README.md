@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.2.1 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.2.1)**
+**[Download v1.3 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.3)**
 
 ---
 
@@ -11,6 +11,9 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Keyboard
 - **Glass keyboard:** Blurred and translucent background like HyperOS frosted glass; adjustable transparency.
 - **Light & dark glass themes:** White glass in light mode, black glass in dark mode; follows the system theme.
+- **Liquid glass keys:** See-through keys, toolbar buttons, panels and key popups with softly lit edges; glow, key corners and label size are adjustable.
+- **Touch effects:** Spring key animation and a soft glow under your finger.
+- **Your own style:** Enter button color, spacebar emblem, thin icons, hidden number hints, and right-aligned toolbar buttons.
 - **Square keys:** Enter, `?123`, Shift, and Backspace match the letter key shape instead of rounded pills.
 - **Apply glass theme now:** Button to reinstall the glass theme and restart Gboard.
 - **Keyboard bottom padding:** Raises the keyboard by `0–48 dp`.
@@ -18,7 +21,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 
 ### Bottom Bar
 - **Compact bottom bar:** Shrinks Xiaomi's bottom bar from `55 dp` to `36 dp` while keeping both buttons.
-- **Frosted glass bar:** Uses the same glass effect as the keyboard.
+- **Frosted glass bar:** Uses the same glass effect as the keyboard; clipboard items scroll behind it.
 - **Enhanced shortcuts:** Arc menu, persistent Emoji shortcut, and Gboard language switch support.
 - **Cursor bar:** Positioned higher so it does not touch the gesture indicator.
 
@@ -48,6 +51,9 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Klavye
 - **Cam klavye:** Arka plan HyperOS buzlu camı gibi bulanık ve şeffaf; şeffaflık ayarlanabilir.
 - **Açık ve koyu cam tema:** Açık modda beyaz, koyu modda siyah cam; klavye sistem temasını takip eder.
+- **Likit cam tuşlar:** Kenarları hafif ışıltılı, şeffaf tuşlar, araç çubuğu düğmeleri, paneller ve tuş balonları; ışıltı, tuş köşesi ve yazı boyutu ayarlanabilir.
+- **Dokunma efektleri:** Yaylı tuş animasyonu ve parmağın altında yumuşak parıltı.
+- **Kendi tarzın:** Enter tuşu rengi, boşluk tuşu görünümü, ince ikonlar, sayı ipuçlarını gizleme ve araç çubuğu düğmelerini sağa yaslama.
 - **Kare tuşlar:** Enter, `?123`, Shift ve Sil yuvarlak hap yerine harf tuşlarıyla aynı şekilde.
 - **Cam temasını şimdi uygula:** Cam temayı yeniden kurar ve Gboard'u yeniden başlatır.
 - **Klavye alt boşluğu:** Klavyeyi `0–48 dp` yukarı alır.
@@ -55,7 +61,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 
 ### Alt bar
 - **İnce alt bar:** Xiaomi'nin alt barı `55 dp`'den `36 dp`'ye iner, iki düğme de kalır.
-- **Buzlu cam bar:** Bar da klavyeyle aynı camı kullanır.
+- **Buzlu cam bar:** Bar da klavyeyle aynı camı kullanır; pano kayıtları arkasından akar.
 - **Gelişmiş kısayollar:** Yay menü, kalıcı Emoji kısayolu ve Gboard dil değiştirme desteği.
 - **İmleç çubuğu:** Daha yukarıda, hareket çizgisine değmez.
 

@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  */
 public final class GlassPrefs implements SharedPreferences {
     static volatile SharedPreferences remote;
+    private static final Object LISTENER_LOCK = new Object();
     private static final CopyOnWriteArraySet<OnSharedPreferenceChangeListener> LISTENERS =
             new CopyOnWriteArraySet<>();
     private static final String KEY_SEAMLESS_NAV = "pref_seamless_nav_bar_enabled";
@@ -24,6 +25,23 @@ public final class GlassPrefs implements SharedPreferences {
         DEFAULTS.put(Prefs.GLASS_OPACITY, 40);
         DEFAULTS.put(Prefs.GLASS_BLUR, "20");
         DEFAULTS.put(Prefs.BOTTOM_PADDING, 0);
+        DEFAULTS.put(Prefs.LIQUID_KEYS, true);
+        DEFAULTS.put(Prefs.KEY_CONTOUR, true);
+        DEFAULTS.put(Prefs.SPRING_PRESS, true);
+        DEFAULTS.put(Prefs.TOUCH_SPOTLIGHT, true);
+        DEFAULTS.put(Prefs.NEIGHBOR_GLOW, true);
+        DEFAULTS.put(Prefs.GLASS_POPUPS, true);
+        DEFAULTS.put(Prefs.VECTOR_ICONS, true);
+        DEFAULTS.put(Prefs.WRITING_TOOLS_GRADIENT, false);
+        DEFAULTS.put(Prefs.SPACEBAR_G_LOGO, true);
+        DEFAULTS.put(Prefs.SPACEBAR_WAVEFORM, false);
+        DEFAULTS.put(Prefs.HIDE_SUB_LABELS, false);
+        DEFAULTS.put(Prefs.RIGHT_ALIGN_TOOLBAR, false);
+        DEFAULTS.put(Prefs.CONTOUR_INTENSITY, Prefs.DEFAULT_CONTOUR_INTENSITY);
+        DEFAULTS.put(Prefs.KEY_CORNER_DP, Prefs.DEFAULT_KEY_CORNER_DP);
+        DEFAULTS.put(Prefs.ENTER_ACCENT_MODE, Prefs.DEFAULT_ENTER_ACCENT_MODE);
+        DEFAULTS.put(Prefs.SPRING_STRENGTH, Prefs.DEFAULT_SPRING_STRENGTH);
+        DEFAULTS.put(Prefs.KEY_FONT_SCALE, Prefs.DEFAULT_KEY_FONT_SCALE);
         DEFAULTS.put("pref_frosted_glass_transparency_mode", "custom");
         DEFAULTS.put("pref_frosted_glass_body_alpha", "153");
         DEFAULTS.put("pref_frosted_glass_keytop_alpha", "153");
@@ -44,11 +62,25 @@ public final class GlassPrefs implements SharedPreferences {
 
     /** Attaches or updates the backing LSPosed remote preferences and replays pending listeners. */
     public static void attach(SharedPreferences prefs) {
-        SharedPreferences prev = remote;
-        remote = prefs;
-        if (prefs != null && prefs != prev) {
-            for (OnSharedPreferenceChangeListener l : LISTENERS) {
-                try { prefs.registerOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+        OnSharedPreferenceChangeListener[] toNotify = null;
+        synchronized (LISTENER_LOCK) {
+            SharedPreferences prev = remote;
+            remote = prefs;
+            if (prev != null && prev != prefs) {
+                for (OnSharedPreferenceChangeListener l : LISTENERS) {
+                    try { prev.unregisterOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+                }
+            }
+            if (prefs != null && prefs != prev) {
+                for (OnSharedPreferenceChangeListener l : LISTENERS) {
+                    try { prefs.registerOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+                }
+                toNotify = LISTENERS.toArray(new OnSharedPreferenceChangeListener[0]);
+            }
+        }
+        if (toNotify != null) {
+            for (OnSharedPreferenceChangeListener l : toNotify) {
+                try { l.onSharedPreferenceChanged(INSTANCE, null); } catch (Throwable ignored) { }
             }
         }
     }
@@ -88,7 +120,12 @@ public final class GlassPrefs implements SharedPreferences {
                 if (remoteAll != null) all.putAll(remoteAll);
             } catch (Throwable ignored) { }
         }
-        all.put(KEY_SEAMLESS_NAV, getBoolean(Prefs.BAR_GLASS, true));
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!Prefs.isSupported(Prefs.BAR_GLASS, caps)) all.put(Prefs.BAR_GLASS, false);
+        if (!Prefs.isSupported(Prefs.COMPACT_BAR, caps)) all.put(Prefs.COMPACT_BAR, false);
+        if (!Prefs.isSupported(Prefs.KASHI_BAR, caps)) all.put(Prefs.KASHI_BAR, false);
+        if (!Prefs.isSupported(Prefs.HAPTICS, caps)) all.put(Prefs.HAPTICS, false);
+        all.put(KEY_SEAMLESS_NAV, getBoolean(Prefs.GLASS, true) && getBoolean(Prefs.BAR_GLASS, true));
         return all;
     }
 
@@ -167,7 +204,11 @@ public final class GlassPrefs implements SharedPreferences {
 
     @Override public boolean getBoolean(String key, boolean def) {
         if (KEY_SEAMLESS_NAV.equals(key)) {
-            return getBoolean(Prefs.BAR_GLASS, true);
+            return getBoolean(Prefs.GLASS, true) && getBoolean(Prefs.BAR_GLASS, true);
+        }
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!Prefs.isSupported(key, caps)) {
+            return false;
         }
         SharedPreferences p = remote;
         if (has(p, key)) {
@@ -193,19 +234,23 @@ public final class GlassPrefs implements SharedPreferences {
 
     @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
         if (l == null) return;
-        LISTENERS.add(l);
-        SharedPreferences p = remote;
-        if (p != null) {
-            try { p.registerOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+        synchronized (LISTENER_LOCK) {
+            LISTENERS.add(l);
+            SharedPreferences p = remote;
+            if (p != null) {
+                try { p.registerOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+            }
         }
     }
 
     @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {
         if (l == null) return;
-        LISTENERS.remove(l);
-        SharedPreferences p = remote;
-        if (p != null) {
-            try { p.unregisterOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+        synchronized (LISTENER_LOCK) {
+            LISTENERS.remove(l);
+            SharedPreferences p = remote;
+            if (p != null) {
+                try { p.unregisterOnSharedPreferenceChangeListener(l); } catch (Throwable ignored) { }
+            }
         }
     }
 

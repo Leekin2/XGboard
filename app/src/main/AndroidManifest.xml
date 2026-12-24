@@ -4,8 +4,11 @@
         <package android:name="com.google.android.aicore" />
         <package android:name="com.google.android.inputmethod.latin" />
         <package android:name="org.lsposed.manager" />
+        <package android:name="com.miui.phrase" />
+        <package android:name="com.milink.service" />
     </queries>
     <application
+        android:allowBackup="false"
         android:label="@string/app_name"
         android:description="@string/xposed_description"
         android:icon="@mipmap/ic_launcher">

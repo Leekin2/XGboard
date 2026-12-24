@@ -36,7 +36,7 @@ final class EngineLocale {
     private static final java.util.concurrent.atomic.AtomicBoolean INSTALLED =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private static final java.util.Set<String> CALLERS = java.util.Set.of(
-            "applyTabLabel", "injectGroupChip", "resetGroupToAll", "showGroupMenu");
+            "applyTabLabel", "injectGroupChip", "resetGroupToAll");
 
     private EngineLocale() { }
 
@@ -96,16 +96,35 @@ final class EngineLocale {
         }
     }
 
-    private static final java.util.Map<String, Integer> NAV_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<Resources, java.util.Map<String, Integer>> NAV_IDS =
+            new java.util.WeakHashMap<>();
 
     private static int navId(Resources res, String pkg) {
         if (res == null || pkg == null || pkg.isEmpty()) return 0;
-        Integer cached = NAV_IDS.get(pkg);
-        if (cached != null) return cached;
+        synchronized (NAV_IDS) {
+            java.util.Map<String, Integer> byPkg = NAV_IDS.get(res);
+            if (byPkg != null) {
+                Integer cached = byPkg.get(pkg);
+                if (cached != null) return cached;
+            }
+        }
         int id = res.getIdentifier("clipboard_top_navigator", "id", pkg);
         // Never cache 0: a foreign popup's Resources (e.g. Gboard) would poison "com.miui.phrase" permanently.
-        if (id != 0) NAV_IDS.put(pkg, id);
+        if (id != 0) {
+            synchronized (NAV_IDS) {
+                NAV_IDS.computeIfAbsent(res, k -> new java.util.HashMap<>()).put(pkg, id);
+            }
+        }
         return id;
+    }
+
+    private static boolean isNavigatorId(Resources res, int id) {
+        if (res == null || id == 0 || id == View.NO_ID) return false;
+        try {
+            return "clipboard_top_navigator".equals(res.getResourceEntryName(id));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** The clipboard panel's tab strip (com.miui.phrase id clipboard_top_navigator), if present. */
@@ -115,7 +134,12 @@ final class EngineLocale {
             Resources res = root.getResources();
             int id = navId(res, "com.miui.phrase");
             if (id == 0) id = navId(res, root.getContext().getPackageName());
-            return id == 0 ? null : root.findViewById(id);
+            if (id == 0 || !isNavigatorId(res, id)) return null;
+            View found = root.findViewById(id);
+            if (found != null && isNavigatorId(found.getResources(), found.getId())) {
+                return found;
+            }
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -140,14 +164,15 @@ final class EngineLocale {
 
     private static boolean hasLaidOutBounds(List<TextView> views) {
         int firstX = Integer.MIN_VALUE;
+        boolean distinct = false;
         int[] loc = new int[2];
         for (TextView t : views) {
             if (t.getWidth() <= 0) return false;
             t.getLocationOnScreen(loc);
             if (firstX == Integer.MIN_VALUE) firstX = loc[0];
-            else if (loc[0] != firstX) return true;
+            else if (loc[0] != firstX) distinct = true;
         }
-        return false;
+        return distinct;
     }
 
     private static void collect(View v, List<TextView> out) {

@@ -1,5 +1,6 @@
 package io.github.leekin2.xgboard;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 import io.github.leekin2.xgboard.xiaomi.XiaomiBarEngine;
@@ -17,17 +18,53 @@ import java.util.Set;
 public final class KashiBridge {
     private static final String TAG = "XGboard";
     private static volatile XGboardModule module;
+    private static volatile boolean sXiaomiBarInstalled;
     private static volatile SharedPreferences cachedXgPrefs;
-    private static volatile SharedPreferences cachedRealClipPrefs;
-    private static volatile SharedPreferences cachedFilteredView;
+    private static volatile SharedPreferences cachedClipPrefs;
+    private static volatile CachedView sCachedView;
+
+    private static final class CachedView {
+        final SharedPreferences real;
+        final SharedPreferences xgboard;
+        final SharedPreferences wrapped;
+
+        CachedView(SharedPreferences real, SharedPreferences xgboard, SharedPreferences wrapped) {
+            this.real = real;
+            this.xgboard = xgboard;
+            this.wrapped = wrapped;
+        }
+    }
 
     private KashiBridge() { }
 
+    static boolean isXiaomiBarInstalled() {
+        return sXiaomiBarInstalled;
+    }
+
+    static boolean isClipFixFullscreenUnlockEnabled(DeviceCapabilities caps) {
+        if (caps == null || !caps.supportsXiaomiBottomBar) return false;
+        SharedPreferences clip = cachedClipPrefs;
+        if (clip == null) {
+            XGboardModule m = module;
+            if (m != null) {
+                try {
+                    clip = m.getRemotePreferences(ClipFixEngine.GROUP);
+                    if (clip != null) cachedClipPrefs = clip;
+                } catch (Throwable ignored) { }
+            }
+        }
+        return clip != null && Prefs.isEffectiveClipEnabled(clip, "ime_fullscreen_unlock", caps);
+    }
+
     static boolean enabled(SharedPreferences prefs) {
+        return enabled(prefs, null);
+    }
+
+    static boolean enabled(SharedPreferences prefs, Context ctx) {
         try {
-            return prefs == null || prefs.getBoolean(Prefs.KASHI_BAR, true);
+            return Prefs.isEffectiveEnabled(prefs, Prefs.KASHI_BAR, DeviceCapabilities.of(ctx));
         } catch (Throwable t) {
-            return true;
+            return DeviceCapabilities.of(ctx).supportsXiaomiBottomBar;
         }
     }
 
@@ -40,7 +77,13 @@ public final class KashiBridge {
             boolean barGlass) {
         module = m;
         refreshCachedPrefs(m);
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiBottomBar) {
+            m.info("bar engine: keyboard hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         XiaomiBarEngine.installKeyboard(m, compact, glassActive, glassTheme, barGlass, KashiBridge::clipboardLimit);
+        sXiaomiBarInstalled = true;
         m.info("bar engine: keyboard hooks ready");
     }
 
@@ -48,6 +91,11 @@ public final class KashiBridge {
     static void installPhrase(XGboardModule m, ClassLoader loader) {
         module = m;
         refreshCachedPrefs(m);
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiClipboardPanel) {
+            m.info("bar engine: phrase hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         XiaomiClipboardEngine.installPhrase(m, loader, KashiBridge::clipboardLimit);
         m.info("bar engine: phrase hooks ready");
     }
@@ -56,6 +104,11 @@ public final class KashiBridge {
     static void installSettings(XGboardModule m, ClassLoader loader) {
         module = m;
         refreshCachedPrefs(m);
+        DeviceCapabilities caps = DeviceCapabilities.of(null);
+        if (!caps.supportsXiaomiBottomBar) {
+            m.info("bar engine: settings hooks skipped (" + caps.summary() + ")");
+            return;
+        }
         XiaomiBarEngine.installSettings(m, loader);
         m.info("bar engine: settings hooks ready");
     }
@@ -81,7 +134,7 @@ public final class KashiBridge {
         }
         if (p == null) return Prefs.DEFAULT_CLIPBOARD_LIMIT;
         try {
-            return Math.max(0, p.getInt(Prefs.CLIPBOARD_LIMIT, Prefs.DEFAULT_CLIPBOARD_LIMIT));
+            return Prefs.effectiveInt(p, Prefs.CLIPBOARD_LIMIT);
         } catch (Throwable ignored) {
             return Prefs.DEFAULT_CLIPBOARD_LIMIT;
         }
@@ -118,18 +171,20 @@ public final class KashiBridge {
 
     /**
      * Preferences seen by the secondary clipboard engine: while the built-in bar is enabled,
-     * overlapping keys are always reported off — even if {@code real == null} (Direct Boot).
+     * already installed in this process, or unsupported on this device, overlapping keys are
+     * always reported off — even if {@code real == null} (Direct Boot) or capabilities upgrade
+     * from {@code fullProbed == false} to {@code true} after startup.
      */
     static SharedPreferences engineView(SharedPreferences real, SharedPreferences xgboard) {
-        if (!enabled(xgboard)) {
-            return real;
+        if (real != null && cachedClipPrefs == null) {
+            cachedClipPrefs = real;
         }
-        if (real == cachedRealClipPrefs && cachedFilteredView != null) {
-            return cachedFilteredView;
+        CachedView cur = sCachedView;
+        if (cur != null && cur.real == real && cur.xgboard == xgboard) {
+            return cur.wrapped;
         }
         SharedPreferences wrapped = new FilteredPrefs(real, xgboard);
-        cachedRealClipPrefs = real;
-        cachedFilteredView = wrapped;
+        sCachedView = new CachedView(real, xgboard, wrapped);
         return wrapped;
     }
 
@@ -138,6 +193,8 @@ public final class KashiBridge {
                 "ime_fullscreen_unlock", "ime_sink_layout", "clipboard_unlimit_count",
                 "clipboard_unlimit_time", "clipboard_pin_entry", "clipboard_panel_color",
                 "clipboard_panel_advanced_material");
+        private static final Set<String> GROUP_KEYS = Set.of(
+                "clipboard_group_filter", "clipboard_group_remember");
         private final SharedPreferences real;
         private final SharedPreferences xgboard;
 
@@ -146,18 +203,34 @@ public final class KashiBridge {
             this.xgboard = xgboard;
         }
 
+        private boolean isUnsupportedDevice() {
+            DeviceCapabilities caps = DeviceCapabilities.of(null);
+            return !caps.supportsXiaomiBottomBar;
+        }
+
         private boolean suppressOverlaps() {
-            return enabled(xgboard);
+            return sXiaomiBarInstalled || isUnsupportedDevice() || enabled(xgboard);
+        }
+
+        private boolean isKeyBlocked(String key) {
+            if (key == null) return false;
+            if (isUnsupportedDevice()) {
+                return OFF.contains(key) || GROUP_KEYS.contains(key);
+            }
+            return suppressOverlaps() && OFF.contains(key);
         }
 
         @Override public boolean getBoolean(String key, boolean def) {
-            if (suppressOverlaps() && OFF.contains(key)) return false;
+            if (isKeyBlocked(key)) return false;
             return real != null ? real.getBoolean(key, def) : def;
         }
 
         @Override public Map<String, ?> getAll() {
             Map<String, Object> all = real != null ? new HashMap<>(real.getAll()) : new HashMap<>();
-            if (suppressOverlaps()) {
+            if (isUnsupportedDevice()) {
+                for (String key : OFF) all.put(key, false);
+                for (String key : GROUP_KEYS) all.put(key, false);
+            } else if (suppressOverlaps()) {
                 for (String key : OFF) all.put(key, false);
             }
             return all;
@@ -184,7 +257,7 @@ public final class KashiBridge {
         }
 
         @Override public boolean contains(String key) {
-            return (suppressOverlaps() && OFF.contains(key)) || (real != null && real.contains(key));
+            return isKeyBlocked(key) || (real != null && real.contains(key));
         }
 
         @Override public Editor edit() {
