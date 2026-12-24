@@ -64,13 +64,15 @@ final class GboardExtras {
         refreshPadding();
     }
 
+    void onStartInput(boolean restarting) {
+        PinyinKeys p = pinyin;
+        if (p != null) p.onStartInput(restarting);
+    }
+
     void onWindowHidden() {
         shiftHeld = false;
-        digitTriggerAt = 0L;
-        clearTypedLetters();
-        synchronized (icComposing) {
-            icComposing.clear();
-        }
+        PinyinKeys p = pinyin;
+        if (p != null) p.onWindowHidden();
     }
 
     private Context resolveContext() {
@@ -292,20 +294,43 @@ final class GboardExtras {
                 module.error("translate limit hook unavailable", failure);
             }
         }
-        if (on(Prefs.SHIFT_DELETE, caps) || on(Prefs.PINYIN_DIGIT_RAW, caps)) {
+        boolean shiftDelete = on(Prefs.SHIFT_DELETE, caps);
+        boolean pinyinDigit = on(Prefs.PINYIN_DIGIT_RAW, caps);
+        boolean pinyinGlobe = on(Prefs.PINYIN_GLOBE_RAW, caps);
+        PinyinKeys pk = null;
+        if (pinyinDigit || pinyinGlobe) {
             try {
-                hookInputEvents(loader, caps);
-                if (on(Prefs.SHIFT_DELETE, caps)) module.info("shift delete ready");
-                if (on(Prefs.PINYIN_DIGIT_RAW, caps)) module.info("pinyin digit ready");
+                pk = new PinyinKeys(module, key -> on(key, null));
+                pk.hookInnerBoxes(loader);
+                pinyin = pk;
             } catch (Throwable failure) {
-                module.error("input events unavailable", failure);
+                pk = null;
+                module.error("pinyin keys unavailable", failure);
             }
         }
-        if (on(Prefs.PINYIN_DIGIT_RAW, caps)) {
+        if (shiftDelete || pk != null) {
             try {
-                hookPinyinDigitRaw(loader);
+                hookInputEvents(loader, caps);
+                if (shiftDelete) module.info("shift delete ready");
+                if (pk != null && pinyinDigit) module.info("pinyin digit ready");
+                if (pk != null && pinyinGlobe) module.info("pinyin globe ready");
             } catch (Throwable failure) {
-                module.error("pinyin digit unavailable", failure);
+                module.error(pk == null ? "shift delete unavailable" : "input events unavailable", failure);
+            }
+        }
+        if (pk != null) {
+            try {
+                pk.hookFunnel(loader);
+            } catch (Throwable failure) {
+                // Without it nobody tells when letters were written, so they could be typed twice.
+                pk.disable(failure);
+            }
+            if (pinyinGlobe) {
+                try {
+                    pk.hookLanguageSwitch();
+                } catch (Throwable failure) {
+                    module.error("pinyin globe switch unavailable", failure);
+                }
             }
         }
     }
@@ -1687,53 +1712,45 @@ final class GboardExtras {
     private static final String INPUT_VIEW = "com.google.android.libraries.inputmethod.inputview.InputView";
     private static final int SHIFT_DOWN = -0x2730, SHIFT_UP = -0x2731;
     private volatile boolean shiftHeld;
-    private volatile long digitTriggerAt;
     private EventShape shape;
+    private volatile PinyinKeys pinyin;
 
-    /** Gboard's input event entry: shared by Shift + Backspace forward delete and the digit trigger. */
     private void hookInputEvents(ClassLoader loader, DeviceCapabilities caps) throws Exception {
         boolean shiftDelete = on(Prefs.SHIFT_DELETE, caps);
+        PinyinKeys pk = pinyin;
         Method entry = null;
-        Method dispatch = null;
         for (Class<?> c = loader.loadClass("com.android.inputmethod.latin.LatinIME");
                 c != null && c != InputMethodService.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
                 int mods = m.getModifiers();
-                if (m.getParameterCount() != 1
+                if (m.getReturnType() != void.class || m.getParameterCount() != 1
                         || Modifier.isStatic(mods) || Modifier.isAbstract(mods)
                         || m.isSynthetic() || m.isBridge()
                         || !isEvent(m.getParameterTypes()[0])) continue;
-                if (m.getReturnType() == void.class) {
-                    if (entry != null) {
-                        if (entry.getName().equals(m.getName())
-                                && entry.getParameterTypes()[0] == m.getParameterTypes()[0]) {
-                            continue;
-                        }
-                        throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
+                if (entry != null) {
+                    if (entry.getName().equals(m.getName())
+                            && entry.getParameterTypes()[0] == m.getParameterTypes()[0]) {
+                        continue;
                     }
-                    entry = m;
-                } else if (m.getReturnType() == boolean.class && dispatch == null) {
-                    dispatch = m;
+                    throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
                 }
+                entry = m;
             }
         }
         if (entry == null) throw new IllegalStateException("input entry not found");
-        shape = new EventShape(entry.getParameterTypes()[0]);
+        final EventShape eventShape = new EventShape(entry.getParameterTypes()[0]);
+        shape = eventShape;
         module.hook(entry, chain -> {
             Object event = chain.getArg(0);
-            if (on(Prefs.PINYIN_DIGIT_RAW, caps)) noteDigitTrigger(event);
             Object mapped = shiftDelete ? remap(event) : event;
+            if (pk != null) {
+                forwardToPinyin(pk, eventShape, mapped, chain.getThisObject());
+            }
             if (mapped == event) return chain.proceed();
             Object[] args = chain.getArgs().toArray();
             args[0] = mapped;
             return chain.proceed(args);
         });
-        if (dispatch != null && on(Prefs.PINYIN_DIGIT_RAW, caps)) {
-            module.hook(dispatch, chain -> {
-                if (on(Prefs.PINYIN_DIGIT_RAW, caps)) noteDigitTrigger(chain.getArg(0));
-                return chain.proceed();
-            });
-        }
         if (!shiftDelete) return;
         Method touch = ownDispatch(loader.loadClass(INPUT_VIEW));
         module.hook(touch, chain -> {
@@ -1750,299 +1767,25 @@ final class GboardExtras {
         });
     }
 
-    private static final int KEYCODE_CANDIDATE_SELECT = -10002;
-    private static final int KEYCODE_READING_TEXT_SELECT = -10003;
-    private static final int KEYCODE_SWITCH_KEYBOARD = -10004;
-    private static final int KEYCODE_SWITCH_TO_NON_PRIME = -10030;
-    private static final int KEYCODE_SWITCH_KEYBOARD_WITH_PAYLOAD = -10104;
-    private static final int KEYCODE_SWITCH_KEYBOARD_AND_CLOSE_EXT = -10117;
-    private static final int KEYCODE_DEACTIVATE_SUPP_KEYBOARD = -10160;
-    private static final int KEYCODE_SWITCH_KEYBOARD_WITH_INPUT = -10210;
-    private static final int KEYCODE_IME_COMMIT_TEXT = -10216;
-
-    private final PinyinDigitRewrite.RawLetterBuffer typedLetters = new PinyinDigitRewrite.RawLetterBuffer();
-    private volatile boolean pinyinDigitDisabled;
-    private volatile Object lastKeyEventObj;
-    private volatile long lastKeyEventAt;
-    private final ThreadLocal<Boolean> selfRewriting = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private volatile Method funnelCommitText;
-
-    /**
-     * Tracks raw Pinyin keystrokes (covering Gboard Chinese inlineComposing=false where
-     * setComposingText("x") is skipped) and records digit key presses or ?123 panel switches.
-     * Single-char payload is inspected before KeyEvent.KEYCODE_0..9 (7..16) to avoid colliding
-     * ASCII '0'..'9' (48..57) with KeyEvent.KEYCODE_T..Z (48..54).
-     */
-    private void noteDigitTrigger(Object event) {
-        EventShape s = shape;
-        if (pinyinDigitDisabled || s == null || event == null || event.getClass() != s.type) return;
-        long nowEv = android.os.SystemClock.uptimeMillis();
-        if (event == lastKeyEventObj && nowEv - lastKeyEventAt < 8L) return;
-        lastKeyEventObj = event;
-        lastKeyEventAt = nowEv;
+    private void forwardToPinyin(PinyinKeys pk, EventShape s, Object event, Object imeObj) {
+        if (pk.isDisabled() || event == null || event.getClass() != s.type) return;
         try {
-            Object kind = s.action.get(event);
-            String act = kind instanceof Enum<?> e ? e.name() : "";
-            boolean isPress = "PRESS".equals(act) || act.isEmpty();
-            boolean isDelete = isPress || act.contains("REPEAT") || act.contains("LONG");
             Object data = s.entries.get(event);
             if (data == null) return;
+            Object kind = s.action.get(event);
+            String action = kind instanceof Enum<?> e ? e.name() : null;
+            boolean hardware = s.hardware.get(event) != null;
+            InputMethodService ime = imeObj instanceof InputMethodService ims ? ims : activeIme.get();
             int n = Array.getLength(data);
             for (int i = 0; i < n; i++) {
                 Object entry = Array.get(data, i);
                 if (entry == null) continue;
                 int code = s.code.getInt(entry);
-                if (code == KEYCODE_IME_COMMIT_TEXT) continue;
                 Object payload = s.payload.get(entry);
-                if (payload instanceof CharSequence cs && cs.length() == 1) {
-                    char ch = cs.charAt(0);
-                    if (PinyinDigitRewrite.isDigit(ch)) {
-                        digitTriggerAt = nowEv;
-                        return;
-                    }
-                    if (isPress && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) {
-                        appendTypedLetter(ch);
-                        consumeDigitTrigger();
-                        return;
-                    }
-                }
-                if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
-                    digitTriggerAt = nowEv;
-                    return;
-                }
-                if (isDigitPanelSwitch(code, payload)) {
-                    digitTriggerAt = nowEv;
-                    return;
-                }
-                if (code == KeyEvent.KEYCODE_DEL && isDelete) {
-                    popTypedLetter();
-                    return;
-                }
-                if (code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_ENTER
-                        || code == KEYCODE_CANDIDATE_SELECT || code == KEYCODE_READING_TEXT_SELECT) {
-                    clearTypedLetters();
-                    consumeDigitTrigger();
-                    return;
-                }
-                if (isPress && payload == null) {
-                    char letter = extractAsciiLetterFromCode(code);
-                    if (letter != 0) {
-                        appendTypedLetter(letter);
-                        consumeDigitTrigger();
-                        return;
-                    }
-                }
+                if (pk.key(code, payload, action, hardware, ime)) return;
             }
         } catch (Throwable failure) {
-            pinyinDigitDisabled = true;
-            clearTypedLetters();
-            consumeDigitTrigger();
-            module.error("digit trigger disabled", failure);
-        }
-    }
-
-    private static char extractAsciiLetterFromCode(int code) {
-        if (code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) {
-            return (char) ('a' + (code - KeyEvent.KEYCODE_A));
-        }
-        if ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')) {
-            return (char) code;
-        }
-        return 0;
-    }
-
-    private void appendTypedLetter(char c) {
-        typedLetters.append(c, android.os.SystemClock.uptimeMillis());
-    }
-
-    private void popTypedLetter() {
-        typedLetters.pop(android.os.SystemClock.uptimeMillis());
-    }
-
-    private String currentTypedLetters() {
-        return typedLetters.snapshot(android.os.SystemClock.uptimeMillis());
-    }
-
-    private void clearTypedLetters() {
-        typedLetters.clear();
-    }
-
-    private static boolean isDigitPanelSwitch(int code, Object payload) {
-        if (code != KEYCODE_SWITCH_KEYBOARD
-                && code != KEYCODE_SWITCH_TO_NON_PRIME
-                && code != KEYCODE_SWITCH_KEYBOARD_WITH_PAYLOAD
-                && code != KEYCODE_SWITCH_KEYBOARD_AND_CLOSE_EXT
-                && code != KEYCODE_DEACTIVATE_SUPP_KEYBOARD
-                && code != KEYCODE_SWITCH_KEYBOARD_WITH_INPUT) {
-            return false;
-        }
-        if (payload == null) return false;
-        String target = payload.toString().toLowerCase(java.util.Locale.ROOT);
-        return target.contains("digit") || target.contains("symbol") || target.contains("number");
-    }
-
-    // ---------------------------------------------------------------- pinyin + digit raw letters
-
-    /**
-     * Chinese Pinyin: pressing a digit or ?123 mid-composition commits raw letters instead of
-     * the first CJK candidate. Logs carry lengths and states only, never typed text.
-     */
-    private void hookPinyinDigitRaw(ClassLoader loader) throws Exception {
-        Class<?> funnel = null;
-        for (String name : new String[] {
-                "android.inputmethodservice.RemoteInputConnection",
-                "com.android.internal.view.IInputContext$Stub$Proxy" }) {
-            try {
-                funnel = Class.forName(name, false, loader);
-                break;
-            } catch (Throwable ignored) { }
-        }
-        if (funnel == null) throw new IllegalStateException("commit funnel not found");
-        int hooked = 0;
-        for (Method m : funnel.getDeclaredMethods()) {
-            String n = m.getName();
-            Class<?>[] p = m.getParameterTypes();
-            if ("commitText".equals(n) && p.length == 2
-                    && CharSequence.class.isAssignableFrom(p[0]) && p[1] == int.class) {
-                m.setAccessible(true);
-                funnelCommitText = m;
-            }
-            if (("commitText".equals(n) || "setComposingText".equals(n))
-                    && p.length >= 1 && CharSequence.class.isAssignableFrom(p[0])) {
-                boolean composing = "setComposingText".equals(n);
-                module.hook(m, chain -> {
-                    if (Boolean.TRUE.equals(selfRewriting.get())) {
-                        return chain.proceed();
-                    }
-                    if (chain.getArg(0) instanceof CharSequence text) {
-                        Object self = chain.getThisObject();
-                        Composing st = composingState(self);
-                        String raw = st.raw != null ? st.raw : currentTypedLetters();
-                        if (!pinyinDigitDisabled && raw != null
-                                && on(Prefs.PINYIN_DIGIT_RAW, null) && digitTriggerFresh()) {
-                            String rewritten = PinyinDigitRewrite.rewrite(text.toString(), raw);
-                            if (rewritten != null) {
-                                Object[] args = chain.getArgs().toArray();
-                                args[0] = rewritten;
-                                st.raw = null;
-                                st.cjkComposing = false;
-                                clearTypedLetters();
-                                consumeDigitTrigger();
-                                module.info("pinyin digit rewrite: " + raw.length() + " raw + "
-                                        + (rewritten.length() - raw.length()) + " digits");
-                                return chain.proceed(args);
-                            }
-                        }
-                        if (composing) {
-                            String s = text.toString();
-                            String pinyin = pinyinRawOf(s);
-                            if (pinyin != null) {
-                                if (!pinyin.equals(st.raw)) {
-                                    st.raw = pinyin;
-                                    consumeDigitTrigger();
-                                }
-                                st.cjkComposing = false;
-                            } else {
-                                st.raw = null;
-                                st.cjkComposing = !s.isEmpty() && PinyinDigitRewrite.isCjkIdeographs(s);
-                                if (s.isEmpty()) clearTypedLetters();
-                            }
-                        } else {
-                            st.raw = null;
-                            st.cjkComposing = false;
-                            clearTypedLetters();
-                            consumeDigitTrigger();
-                        }
-                    }
-                    return chain.proceed();
-                });
-                hooked++;
-            } else if ("finishComposingText".equals(n) && p.length == 0) {
-                module.hook(m, chain -> {
-                    Object self = chain.getThisObject();
-                    Composing st = composingState(self);
-                    String raw = st.raw != null ? st.raw : currentTypedLetters();
-                    Method cm = funnelCommitText;
-                    if (!pinyinDigitDisabled && cm != null && raw != null && st.cjkComposing
-                            && on(Prefs.PINYIN_DIGIT_RAW, null) && digitTriggerFresh()) {
-                        st.raw = null;
-                        st.cjkComposing = false;
-                        clearTypedLetters();
-                        consumeDigitTrigger();
-                        module.info("pinyin digit finish rewrite: " + raw.length() + " raw");
-                        selfRewriting.set(Boolean.TRUE);
-                        try {
-                            return cm.invoke(self, raw, 1);
-                        } finally {
-                            selfRewriting.set(Boolean.FALSE);
-                        }
-                    }
-                    clearComposingState(self);
-                    clearTypedLetters();
-                    return chain.proceed();
-                });
-                hooked++;
-            } else if (("deleteSurroundingText".equals(n) && p.length >= 2)
-                    || ("setComposingRegion".equals(n) && p.length >= 2)) {
-                module.hook(m, chain -> {
-                    clearComposingState(chain.getThisObject());
-                    clearTypedLetters();
-                    return chain.proceed();
-                });
-                hooked++;
-            }
-        }
-        if (hooked == 0) throw new IllegalStateException("commit funnel methods missing");
-        module.info("pinyin digit commit funnel ready: " + funnel.getSimpleName());
-    }
-
-    private static String pinyinRawOf(String s) {
-        if (s.isEmpty()) return null;
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-                sb.append(c);
-            } else if (c == '\'' || c == 'ʼ' || c == '’') {
-                // Syllable separator: drop it.
-            } else {
-                return null;
-            }
-        }
-        return sb.length() == 0 ? null : sb.toString();
-    }
-
-    private boolean digitTriggerFresh() {
-        long at = digitTriggerAt;
-        return at != 0L && android.os.SystemClock.uptimeMillis() - at <= 1000L;
-    }
-
-    private void consumeDigitTrigger() {
-        digitTriggerAt = 0L;
-    }
-
-    private static final class Composing {
-        String raw;
-        boolean cjkComposing;
-    }
-
-    private final Map<Object, Composing> icComposing = new WeakHashMap<>();
-
-    private Composing composingState(Object self) {
-        synchronized (icComposing) {
-            Composing st = icComposing.get(self);
-            if (st == null) icComposing.put(self, st = new Composing());
-            return st;
-        }
-    }
-
-    private void clearComposingState(Object self) {
-        synchronized (icComposing) {
-            Composing st = icComposing.get(self);
-            if (st != null) {
-                st.raw = null;
-                st.cjkComposing = false;
-            }
+            pk.disable(failure);
         }
     }
 

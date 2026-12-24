@@ -367,6 +367,10 @@ public final class XGboardModule extends XposedModule {
                 Object self = chain.getThisObject();
                 if (service.isInstance(self) && self instanceof InputMethodService ime) {
                     try { prepare(ime); } catch (Throwable ignored) { }
+                    try {
+                        GboardExtras ex = extras;
+                        if (ex != null) ex.onStartInput(Boolean.TRUE.equals(chain.getArg(1)));
+                    } catch (Throwable ignored) { }
                 }
                 return chain.proceed();
             });

@@ -55,8 +55,8 @@
     <string name="s_kashi_bar">Bar tuşlarına 13 kısayol, uzun basma menüsü, klavye renginde bar ve pano, sabitleme, ayarlanabilir geçmiş limiti</string>
     <string name="t_compact">İnce alt bar</string>
     <string name="s_compact">Xiaomi\'nin alt barını 55dp\'den 36dp\'ye indirir, tuşlar kalır</string>
-    <string name="t_remove_bottom_cutout">Alt çentik ölü bölgesini kaldır</string>
-    <string name="s_remove_bottom_cutout">Alt kamera deliği/güvenli alan boşluğunu kaldırır, klavye alt bar kenarına kadar uzatılabilir</string>
+    <string name="t_remove_bottom_cutout">Alt kamera deliği boşluğunu kaldır</string>
+    <string name="s_remove_bottom_cutout">Katlanabilir telefon ters tutulunca kamera deliğinin alt barın üstünde bıraktığı boş şeridi kaldırır</string>
     <string name="t_glass">Cam şeffaflık</string>
     <string name="s_glass">Klavyenin arkasını HyperOS buzlu camı gibi bulanık ve şeffaf yapar</string>
     <string name="t_bar_glass">Şeffaf alt bar</string>
@@ -113,10 +113,10 @@
     <string name="s_pixel_extras">Karışık dil ve rakam, noktalama boşluğu, üst çubuk kişiselleştirme ve dil sıralama</string>
     <string name="t_foldable_split">Katlanabilir bölünmüş klavye</string>
     <string name="s_foldable_split">Gboard\'un katlanabilir en-boy ve genişlik sınırlarını gevşeterek iç ekranda yerleşik bölünmüş düzeni açar</string>
-    <string name="t_pinyin_digit">Pinyin: rakam / ?123 basınca harfleri koru</string>
-    <string name="s_pinyin_digit">Pinyin ortasında rakam veya ?123 basmak ilk aday yerine ham harfleri (x256) yazar; aday dokunuşları, boşluk, Enter ve İngilizce giriş etkilenmez</string>
-    <string name="t_pinyin_globe">Pinyin: dünya tuşunda harfleri koru</string>
-    <string name="s_pinyin_globe">Pinyin ortasında dil veya klavye değiştirmek için dünya tuşuna basınca ham harfleri yazar</string>
+    <string name="t_pinyin_digit">Pinyin: rakam veya ?123 harfleri silmesin</string>
+    <string name="s_pinyin_digit">Pinyin yazarken rakama veya ?123 tuşuna basınca Çince karakter yerine yazılan harfler kalır (örn. x256); öneriye dokunmak, boşluk ve Enter aynı çalışır</string>
+    <string name="t_pinyin_globe">Pinyin: küre tuşu harfleri silmesin</string>
+    <string name="s_pinyin_globe">Pinyin yazarken küre tuşuyla dil değiştirince yazılan harfler silinmez, olduğu gibi kalır</string>
     <string name="t_swipe_dismiss">Aşağı kaydırarak kapat</string>
     <string name="s_swipe_dismiss">Klavyenin üstündeki araç çubuğundan aşağı kaydırınca klavye kapanır</string>
     <string name="t_shift_delete">Shift + Sil ile ileri sil</string>
