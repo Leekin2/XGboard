@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.3 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.3)**
+**[Download v1.3.1 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.3.1)**
 
 ---
 
@@ -36,6 +36,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **AI Writing Tools:** Proofread, rephrase, and tone adjustments across all languages.
 - **Advanced & Natural Voice Typing:** Auto-punctuation, long dictation, on-device Turkish voice typing, instant dictation module install, and verbatim typing option.
 - **Emoji Kitchen & Extra Emoji Features:** Emoji Kitchen browse/mix, smart emoji suggestions, and fast-access bar.
+- **Foldable split keyboard:** Unlocks Gboard's own split layout on the inner screen of wide or tall foldables.
 - Grammar check, inline completion (Smart Compose), key shape selection, spacebar long-press cursor touchpad, vibration strength adjustment, toggle to hide suggestions, Bluetooth microphone option, unlimited translation length, top-bar personalization, and language order menu.
 - Swipe down to dismiss the keyboard.
 - `Shift + Backspace` deletes forward.
@@ -76,6 +77,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Yapay Zekâ Yazma Araçları:** Gözden geçir, yeniden yaz ve ton değiştirme (tüm dillerde).
 - **Gelişmiş ve Doğal Sesle Yazma:** Otomatik noktalama, uzun dikte, cihaz üstü Türkçe sesle yazma, dikte modülünü anında indirme ve birebir yazma seçeneği.
 - **Emoji Kitchen ve Ek Emoji Özellikleri:** Emoji Kitchen tarama/karıştırma, akıllı emoji önerileri ve hızlı erişim çubuğu.
+- **Katlanabilir bölünmüş klavye:** Geniş veya uzun katlanabilir telefonların iç ekranında Gboard'un kendi bölünmüş klavyesini açar.
 - Dilbilgisi denetimi, satır içi tamamlama (Smart Compose), tuş şekli seçimi, boşluğa uzun basınca imleç dokunmatik alanı, titreşim gücü ayarı, önerileri kapatma düğmesi, Bluetooth mikrofon seçeneği, çeviri karakter sınırını kaldırma, üst çubuk kişiselleştirme ve dil sıralama menüsü.
 - Klavyeyi aşağı kaydırarak kapatma.
 - `Shift + Sil` ileriye doğru siler.

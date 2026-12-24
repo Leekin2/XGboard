@@ -75,12 +75,6 @@ public final class CompactBar implements View.OnLayoutChangeListener {
     private static final int RECHECK_TAG = 0x7e0b5a18;
     private static final int TAG_LAST_USER_PAD = 0x7e0b5a19;
 
-    /** OEM bottom keyboard padding system properties (in dp) read by Gboard, including foldable keys. */
-    private static final String[] KB_PAD_BOTTOM_PROPS = {
-            "ro.com.google.ime.kb_pad_port_b", "ro.com.google.ime.kb_pad_land_b",
-            "ro.com.google.ime.kbp_fport_b", "ro.com.google.ime.kbp_fland_b"
-    };
-
     private static final Map<ViewGroup, CompactBar> ATTACHED = new WeakHashMap<>();
     private static volatile WeakReference<View> liveBar = new WeakReference<>(null);
     private static volatile WeakReference<View> liveInputView = new WeakReference<>(null);
@@ -120,7 +114,7 @@ public final class CompactBar implements View.OnLayoutChangeListener {
     /** Independent opt-in toggle: removes the unresizable dead zone caused by a bottom display cutout. */
     private static boolean bottomCutoutOff() {
         try {
-            return GlassPrefs.get().getBoolean(Prefs.REMOVE_BOTTOM_CUTOUT, false);
+            return Prefs.isEffectiveEnabled(GlassPrefs.get(), Prefs.REMOVE_BOTTOM_CUTOUT, null);
         } catch (Throwable t) {
             return false;
         }
@@ -269,8 +263,6 @@ public final class CompactBar implements View.OnLayoutChangeListener {
         }
 
         void install(ClassLoader loader) throws Exception {
-            hookDisplayCutoutBottom();
-            hookSystemPadProperty();
             DeviceCapabilities caps = DeviceCapabilities.of(null);
             if (!caps.supportsCompactBar) {
                 logInfo("bottom bar skipped: unsupported on this device (" + caps.summary() + ")");
@@ -312,6 +304,9 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             hookBarRecolor(injector);
             hookManagerRecolor(loader);
             hookInputViewNavPadding(loader);
+            if (Prefs.isEffectiveEnabled(prefs, Prefs.REMOVE_BOTTOM_CUTOUT, caps)) {
+                hookDisplayCutoutBottom();
+            }
             hookBarIconCopies();
             hookPopups();
             logInfo("bottom bar hooks ready");
@@ -340,13 +335,10 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                                     int limit = navPaddingLimit(v, density);
                                     int lastWritten = v.getTag(TAG_LAST_USER_PAD) instanceof Integer lp ? lp : -1;
                                     boolean tracked = lastWritten > 0 && bottom == lastWritten;
-                                    boolean rewrite = bottomCutoutOff()
-                                            ? bottom != want
-                                            : ((bottom > 0 && (bottom <= limit || tracked))
-                                                    || (bottom == 0 && want > 0)) && bottom != want;
                                     if (bottom == want && want > 0) {
                                         v.setTag(TAG_LAST_USER_PAD, want);
-                                    } else if (rewrite) {
+                                    } else if ((bottom > 0 && (bottom <= limit || tracked))
+                                            || (bottom == 0 && want > 0)) {
                                         v.setTag(TAG_LAST_USER_PAD, want > 0 ? want : null);
                                         Object[] args = chain.getArgs().toArray();
                                         args[3] = want;
@@ -494,37 +486,6 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                 logError("WindowInsets.getDisplayCutout guard unavailable", failure);
             }
             logInfo("display cutout bottom guard ready hooks=" + hooked);
-        }
-
-        /** Zero positive OEM kb_pad_*_b bottom padding properties only when actually set by the ROM. */
-        private void hookSystemPadProperty() {
-            try {
-                Class<?> sp = Class.forName("android.os.SystemProperties");
-                for (Method m : sp.getDeclaredMethods()) {
-                    if (!m.getName().equals("get") || m.getReturnType() != String.class) continue;
-                    Class<?>[] types = m.getParameterTypes();
-                    if (types.length == 0 || types[0] != String.class) continue;
-                    doHook(m, chain -> {
-                        Object orig = chain.proceed();
-                        if (chain.getArg(0) instanceof String key && isKbPadBottomProp(key)
-                                && bottomCutoutOff() && orig instanceof String s && !s.isEmpty()) {
-                            try {
-                                if (Float.parseFloat(s) > 0f) return "0";
-                            } catch (NumberFormatException ignored) { }
-                        }
-                        return orig;
-                    });
-                }
-            } catch (Throwable failure) {
-                logError("keyboard pad property unavailable", failure);
-            }
-        }
-
-        private static boolean isKbPadBottomProp(String key) {
-            for (String p : KB_PAD_BOTTOM_PROPS) {
-                if (p.equals(key)) return true;
-            }
-            return false;
         }
 
         /**
@@ -1203,9 +1164,6 @@ public final class CompactBar implements View.OnLayoutChangeListener {
         boolean tracked = lastWritten > 0 && cur == lastWritten;
         if (cur == want && want > 0 && lastWritten != want) {
             inputView.setTag(TAG_LAST_USER_PAD, want);
-        }
-        if (bottomCutoutOff()) {
-            return cur != want ? want : -1;
         }
         boolean needsTrim = cur > want && (cur <= limit || tracked);
         boolean needsGrow = want > 0 && cur < want && (cur <= limit || tracked);

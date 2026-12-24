@@ -245,6 +245,7 @@ private val T_HAPTICS = Toggle(XG, Prefs.HAPTICS, R.string.t_haptics, R.string.s
 private val T_KEY_SHAPE = Toggle(XG, Prefs.KEY_SHAPE, R.string.t_key_shape, R.string.s_key_shape, Icons.Rounded.RoundedCorner)
 private val T_CLOSE_SUGGESTIONS = Toggle(XG, Prefs.CLOSE_SUGGESTIONS, R.string.t_close_suggestions, R.string.s_close_suggestions, Icons.Rounded.Close)
 private val T_PIXEL_EXTRAS = Toggle(XG, Prefs.PIXEL_EXTRAS, R.string.t_pixel_extras, R.string.s_pixel_extras, Icons.Rounded.Tune)
+private val T_FOLDABLE_SPLIT = Toggle(XG, Prefs.FOLDABLE_SPLIT, R.string.t_foldable_split, R.string.s_foldable_split, Icons.Rounded.DevicesFold)
 private val T_REMOVE_BOTTOM_CUTOUT = Toggle(XG, Prefs.REMOVE_BOTTOM_CUTOUT, R.string.t_remove_bottom_cutout, R.string.s_remove_bottom_cutout, Icons.Rounded.Fullscreen)
 
 private val SEC_MOTION_ITEMS = listOf(T_SPRING_PRESS, T_TOUCH_GLOW)
@@ -257,7 +258,7 @@ private val SEC_WRITING_ITEMS = listOf(T_AI_WRITING, T_GRAMMAR, T_INLINE, T_TRAN
 private val SEC_VOICE_ITEMS = listOf(T_ADV_VOICE, T_RAMBLER, T_RAMBLER_VERBATIM, T_BT_MIC)
 private val SEC_EMOJI_ITEMS = listOf(T_EMOJI_KITCHEN, T_EMOJI_EXTRAS)
 private val SEC_GESTURES_ITEMS = listOf(T_SWIPE_DISMISS, T_SHIFT_DELETE, T_TRACKPAD)
-private val SEC_MORE_GBOARD_ITEMS = listOf(T_HAPTICS, T_KEY_SHAPE, T_CLOSE_SUGGESTIONS, T_PIXEL_EXTRAS, T_REMOVE_BOTTOM_CUTOUT)
+private val SEC_MORE_GBOARD_ITEMS = listOf(T_HAPTICS, T_KEY_SHAPE, T_CLOSE_SUGGESTIONS, T_PIXEL_EXTRAS, T_FOLDABLE_SPLIT, T_REMOVE_BOTTOM_CUTOUT)
 
 private val CLIPBOARD_LIMITS = listOf(20, 30, 50, 100, 200, 0)
 
@@ -627,6 +628,7 @@ class MainActivity : ComponentActivity() {
             if (barOn() || !isSupported(t)) return true
         }
         if (t.group == CLIP && !isSupported(t)) return true
+        if (t.key == Prefs.REMOVE_BOTTOM_CUTOUT && !isSupported(t)) return true
         return false
     }
     private fun summaryFor(t: Toggle): String {
@@ -1289,7 +1291,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         XExpandableSection("sec_more_gboard", Icons.Rounded.Tune, s(R.string.sec_more_gboard),
                                             sectionSummary(SEC_MORE_GBOARD_ITEMS)) {
-                                            SEC_MORE_GBOARD_ITEMS.forEach { k ->
+                                            SEC_MORE_GBOARD_ITEMS.filterNot(::hidden).forEach { k ->
                                                 XToggle(k.icon, s(k.title), summaryFor(k), bool(k),
                                                     connected && isSupported(k)) { set(k, it) }
                                             }
@@ -1881,8 +1883,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                     MExpandableSection(4, 5, "m_sec_more_gboard", Icons.Rounded.Tune, s(R.string.sec_more_gboard),
                                         sectionSummary(SEC_MORE_GBOARD_ITEMS)) {
-                                        SEC_MORE_GBOARD_ITEMS.forEachIndexed { mi, k ->
-                                            MToggle(mi, SEC_MORE_GBOARD_ITEMS.size, k.icon, s(k.title), summaryFor(k), bool(k),
+                                        val moreVisible = SEC_MORE_GBOARD_ITEMS.filterNot(::hidden)
+                                        moreVisible.forEachIndexed { mi, k ->
+                                            MToggle(mi, moreVisible.size, k.icon, s(k.title), summaryFor(k), bool(k),
                                                 connected && isSupported(k)) { set(k, it) }
                                         }
                                     }
