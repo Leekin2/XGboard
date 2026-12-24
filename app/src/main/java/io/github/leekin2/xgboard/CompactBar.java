@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -23,7 +24,10 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import io.github.leekin2.xgboard.xiaomi.XiaomiArcMenu;
 import io.github.leekin2.xgboard.xiaomi.XiaomiBarEngine;
+import io.github.leekin2.xgboard.xiaomi.XiaomiEngineConfig;
+import io.github.leekin2.xgboard.xiaomi.XiaomiGlassHelper;
 import io.github.leekin2.xgboard.xiaomi.XiaomiHyperMaterial;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
@@ -37,7 +41,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import org.lsposed.hiddenapibypass.HiddenApiBypass;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Slims HyperOS's bottom bar under the keyboard (36dp when compact is enabled), keeps it
@@ -45,11 +49,15 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
  * glass is active, protects the bar against white-toast / vivid-button color sampling glitches,
  * and stabilizes insets/padding across chat apps and landscape mode.
  */
-final class CompactBar implements View.OnLayoutChangeListener {
+public final class CompactBar implements View.OnLayoutChangeListener {
     private static final int TARGET_DP = 36;
+    /** Top margin for bottom bar buttons & badges in stock (non-slim) 55dp mode (matches v1.1). */
+    private static final int STOCK_ICON_TOP_DP = 6;
     /** How far the cursor slider is drawn above the bar's top edge. */
     private static final int LIFT_DP = 12;
     private static final String PHRASE = "com.miui.phrase";
+    private static final String INPUT_VIEW_CLASS =
+            "com.google.android.libraries.inputmethod.inputview.InputView";
     private static final String[] BUTTONS = {"input_bottom_button_left", "input_bottom_button_right"};
     private static final String[] SCALED = {
             "red_point_left", "red_point_right", "mec_logo",
@@ -65,11 +73,16 @@ final class CompactBar implements View.OnLayoutChangeListener {
     private static final int PILL_ACTIVE_KEY = 0x7e0b5a14;
     private static final int WRAPPER_BG_TAG = 0x7e0b5a16;
     private static final int RECHECK_TAG = 0x7e0b5a18;
+    private static final int TAG_LAST_USER_PAD = 0x7e0b5a19;
 
     private static final Map<ViewGroup, CompactBar> ATTACHED = new WeakHashMap<>();
     private static volatile WeakReference<View> liveBar = new WeakReference<>(null);
+    private static volatile WeakReference<View> liveInputView = new WeakReference<>(null);
     private static volatile boolean compactDefault = true;
     private static final Map<View, Boolean> CLIPPED = new WeakHashMap<>();
+    private static final AtomicBoolean REFRESH_POSTED = new AtomicBoolean(false);
+    private static final int[] SCRATCH_LOC = new int[2];
+    private static final Rect SCRATCH_RECT = new Rect();
 
     /** Matches ThemeData's @mg_base colours exactly so the bar blends seamlessly with the keyboard. */
     private static final int THEME_DARK = 0xFF202329;
@@ -77,10 +90,116 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
     private boolean layoutUpdatePosted;
 
+    private static View resolveLiveBar() {
+        View bar = liveBar.get();
+        if (bar != null && bar.isAttachedToWindow()) {
+            return bar;
+        }
+        try {
+            View fallback = XiaomiBarEngine.getLiveBottomView();
+            if (fallback != null && fallback.isAttachedToWindow()) {
+                liveBar = new WeakReference<>(fallback);
+                return fallback;
+            }
+        } catch (Throwable ignored) { }
+        return bar;
+    }
+
     /** True when the HyperOS bottom bar is attached, visible, and laid out (used by GboardExtras). */
     public static boolean isBottomBarActive() {
-        View bar = liveBar.get();
+        View bar = resolveLiveBar();
         return bar != null && bar.isAttachedToWindow() && bar.isShown() && bar.getHeight() > 0;
+    }
+
+    /** Current live HyperOS bottom bar height in pixels, or {@code 0} when unavailable. */
+    public static int getLiveBarHeightPx() {
+        View bar = resolveLiveBar();
+        if (bar != null && bar.isAttachedToWindow() && bar.isShown()) {
+            int h = bar.getHeight();
+            if (h > 0) return h;
+        }
+        return 0;
+    }
+
+    /**
+     * Forces an IME window traversal so {@code onComputeInsets} updates {@code touchableRegion}
+     * immediately when a behind-bar popup opens or dismisses.
+     */
+    public static void requestImeInsetsRefresh() {
+        View bar = resolveLiveBar();
+        if (bar == null || !bar.isAttachedToWindow()) return;
+        Runnable task = () -> {
+            View live = resolveLiveBar();
+            if (live == null || !live.isAttachedToWindow()) return;
+            View root = live.getRootView();
+            if (root != null) {
+                root.requestLayout();
+            } else {
+                live.requestLayout();
+            }
+        };
+        View root = bar.getRootView();
+        if (bar.isInLayout() || (root != null && root.isInLayout())
+                || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            bar.post(task);
+        } else {
+            task.run();
+        }
+    }
+
+    /** Immediately refreshes bar glass transparency on the main thread (used by popup/backdrop transitions). */
+    public static void refreshBarNow() {
+        View bar = resolveLiveBar();
+        if (bar != null && bar.isAttachedToWindow()) {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                bar.invalidate();
+            } else {
+                bar.postInvalidate();
+            }
+        }
+        refreshBar();
+    }
+
+    /**
+     * Ultra-fast zero-allocation PreDraw guard invoked by {@link XiaomiHyperMaterial} when its own
+     * PreDraw listener has already confirmed the backdrop is actively covering the bottom bar.
+     */
+    public static void ensureBarTransparentPreDrawFromBackdrop() {
+        View bar = resolveLiveBar();
+        if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) return;
+        enforceBarTransparentPreDraw(bar);
+    }
+
+    /**
+     * Ultra-fast zero-allocation PreDraw guard invoked while the single-piece backdrop covers the
+     * bottom bar. Strips any opaque background HyperOS paints directly onto {@code input_bottom_view}
+     * or its wrapper (e.g. when the Clipboard panel opens) BEFORE the frame hits the screen.
+     */
+    public static void ensureBarTransparentPreDraw() {
+        View bar = resolveLiveBar();
+        if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) return;
+        if (!XiaomiHyperMaterial.isCoveringBar(bar) && !XiaomiGlassHelper.isPopupBehindBarActive()) return;
+        enforceBarTransparentPreDraw(bar);
+    }
+
+    private static void enforceBarTransparentPreDraw(View bar) {
+        Drawable bg = bar.getBackground();
+        if (!(bg instanceof MiGlassBarMarker) || bar.getBackgroundTintList() != null
+                || hasOpaqueWrapperBackground(bar)) {
+            if (bar.getBackgroundTintList() != null) {
+                bar.setBackgroundTintList(null);
+            }
+            clearWrapperBackgrounds(bar);
+            Object root = viewRoot(bar);
+            if (root != null) {
+                boolean night = resolveAuthoritativeDark(bar);
+                int fallbackColor = night ? THEME_DARK : THEME_LIGHT;
+                if (!(bg instanceof MiGlassBarMarker)) {
+                    bar.setBackground(new MiGlassBarMarker(fallbackColor, root));
+                }
+            }
+            refreshBar();
+        }
     }
 
     /** Hooks the HyperOS plugin loader to reach the bar manager inside the keyboard process. */
@@ -135,12 +254,17 @@ final class CompactBar implements View.OnLayoutChangeListener {
         }
 
         void install(ClassLoader loader) throws Exception {
+            DeviceCapabilities caps = DeviceCapabilities.of(null);
+            if (!caps.supportsCompactBar) {
+                logInfo("bottom bar skipped: unsupported on this device (" + caps.summary() + ")");
+                return;
+            }
             compactDefault = compact;
             ensurePrefsWatcher();
             SharedPreferences prefs = GlassPrefs.get();
-            boolean compactNow = prefs.getBoolean(Prefs.COMPACT_BAR, compact);
-            boolean barGlassNow = prefs.getBoolean(Prefs.GLASS, true)
-                    && prefs.getBoolean(Prefs.BAR_GLASS, true);
+            boolean compactNow = Prefs.isEffectiveEnabled(prefs, Prefs.COMPACT_BAR, caps);
+            boolean barGlassNow = Prefs.isEffectiveEnabled(prefs, Prefs.GLASS, caps)
+                    && Prefs.isEffectiveEnabled(prefs, Prefs.BAR_GLASS, caps);
             try {
                 XiaomiBarEngine.notifyCompactBar(compactNow);
                 XiaomiBarEngine.notifyBarGlass(barGlassNow);
@@ -178,26 +302,32 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
         private void hookInputViewNavPadding(ClassLoader loader) {
             try {
-                Class<?> inputView = Class.forName(
-                        "com.google.android.libraries.inputmethod.inputview.InputView", false, loader);
+                Class<?> inputView = Class.forName(INPUT_VIEW_CLASS, false, loader);
+                boolean hookedSpecificPadding = false;
                 for (String name : new String[]{"setPadding", "setPaddingRelative"}) {
-                    Method m = inputView.getMethod(name, int.class, int.class, int.class, int.class);
+                    Method m = findNonFrameworkMethod(inputView, name, int.class, int.class, int.class, int.class);
+                    if (m == null) continue;
+                    hookedSpecificPadding = true;
                     doHook(m, chain -> {
-                        if (chain.getThisObject() instanceof View v && inputView.isInstance(v)
-                                && chain.getArg(3) instanceof Integer bottom) {
-                            View bar = liveBar.get();
-                            if (bar != null && bar.isAttachedToWindow() && bar.isShown()) {
-                                float density = v.getResources().getDisplayMetrics().density;
-                                int dp;
-                                try { dp = GlassPrefs.get().getInt(Prefs.BOTTOM_PADDING, 0); }
-                                catch (Throwable t) { dp = 0; }
-                                int want = dp > 0
-                                        ? Math.round(Math.max(0, Math.min(64, dp)) * density)
-                                        : 0;
-                                int nav = navBottomInset(v);
-                                int limit = (nav > 0 ? nav : Math.round(32f * density)) + Math.round(8f * density);
-                                if ((bottom > 0 && bottom <= limit) || (bottom == 0 && want > 0)) {
-                                    if (bottom != want) {
+                        if (chain.getThisObject() instanceof View v && inputView.isInstance(v)) {
+                            liveInputView = new WeakReference<>(v);
+                            if (chain.getArg(3) instanceof Integer bottom) {
+                                View bar = resolveLiveBar();
+                                if (bar != null && bar.isAttachedToWindow() && bar.isShown()) {
+                                    float density = v.getResources().getDisplayMetrics().density;
+                                    if (isTabletTaskbarActive(v, density)
+                                            || isFloatingOrPhysicalKeyboard(v, density)) {
+                                        return chain.proceed();
+                                    }
+                                    int want = desiredBottomPadding(density);
+                                    int limit = navPaddingLimit(v, density);
+                                    int lastWritten = v.getTag(TAG_LAST_USER_PAD) instanceof Integer lp ? lp : -1;
+                                    boolean tracked = lastWritten > 0 && bottom == lastWritten;
+                                    if (bottom == want && want > 0) {
+                                        v.setTag(TAG_LAST_USER_PAD, want);
+                                    } else if ((bottom > 0 && (bottom <= limit || tracked))
+                                            || (bottom == 0 && want > 0)) {
+                                        v.setTag(TAG_LAST_USER_PAD, want > 0 ? want : null);
                                         Object[] args = chain.getArgs().toArray();
                                         args[3] = want;
                                         return chain.proceed(args);
@@ -208,19 +338,84 @@ final class CompactBar implements View.OnLayoutChangeListener {
                         return chain.proceed();
                     });
                 }
+                if (!hookedSpecificPadding) {
+                    // InputView inherits android.view.View.setPadding; avoid a global View.setPadding hook
+                    // by guarding directly on InputView's own declared onMeasure / onApplyWindowInsets.
+                    Method onMeasure = findNonFrameworkMethod(inputView, "onMeasure", int.class, int.class);
+                    if (onMeasure != null) {
+                        doHook(onMeasure, chain -> {
+                            if (chain.getThisObject() instanceof View v && inputView.isInstance(v)) {
+                                liveInputView = new WeakReference<>(v);
+                                applyInputViewPaddingIfNeeded(v);
+                            }
+                            return chain.proceed();
+                        });
+                    }
+                    Method onInsets = findNonFrameworkMethod(inputView, "onApplyWindowInsets", WindowInsets.class);
+                    if (onInsets != null) {
+                        doHook(onInsets, chain -> {
+                            Object r = chain.proceed();
+                            if (chain.getThisObject() instanceof View v && inputView.isInstance(v)) {
+                                liveInputView = new WeakReference<>(v);
+                                applyInputViewPaddingIfNeeded(v);
+                            }
+                            return r;
+                        });
+                    }
+                }
             } catch (Throwable failure) {
                 logError("input view nav padding guard unavailable", failure);
             }
         }
 
+        private static Method findNonFrameworkMethod(Class<?> cls, String name, Class<?>... params) {
+            for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+                String pkg = c.getName();
+                if (pkg.startsWith("android.") || pkg.startsWith("java.")) {
+                    return null;
+                }
+                try {
+                    Method m = c.getDeclaredMethod(name, params);
+                    if (!m.isSynthetic() && !m.isBridge()) {
+                        return m;
+                    }
+                } catch (NoSuchMethodException ignored) { }
+            }
+            return null;
+        }
+
+        private static void applyInputViewPaddingIfNeeded(View v) {
+            View bar = resolveLiveBar();
+            if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) return;
+            int want = computeTargetInputViewPadding(v);
+            if (want >= 0 && v.getPaddingBottom() != want) {
+                v.setTag(TAG_LAST_USER_PAD, want > 0 ? want : null);
+                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), want);
+            }
+        }
+
         private static int navBottomInset(View v) {
+            if (v == null) return -1;
             try {
                 WindowInsets wi = v.getRootWindowInsets();
-                if (wi == null) return 0;
+                if (wi == null) return -1;
                 return wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
             } catch (Throwable ignored) {
-                return 0;
+                return -1;
             }
+        }
+
+        private static int navPaddingLimit(View v, float density) {
+            int nav = navBottomInset(v);
+            int base = nav > 0 ? nav : Math.round(64f * density);
+            return base + Math.round(8f * density);
+        }
+
+        private static int desiredBottomPadding(float density) {
+            int dp;
+            try { dp = Prefs.effectiveInt(GlassPrefs.get(), Prefs.BOTTOM_PADDING); }
+            catch (Throwable t) { dp = 0; }
+            return dp > 0 ? Math.round(dp * density) : 0;
         }
 
         /**
@@ -257,8 +452,11 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 doHook(load, chain -> {
                     Object result = chain.proceed();
                     try {
-                        if (chain.getArg(0) instanceof ClassLoader cl) {
-                            hookBottomManager(cl, done);
+                        if (result instanceof ClassLoader resCl) {
+                            hookBottomManager(resCl, done);
+                        }
+                        if (!chain.getArgs().isEmpty() && chain.getArg(0) instanceof ClassLoader argCl) {
+                            hookBottomManager(argCl, done);
                         }
                     } catch (Throwable failure) {
                         logError("bar manager recolour watch unavailable", failure);
@@ -272,6 +470,12 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
         private void tryHookLoadedManager(Class<?> modules, ClassLoader loader, Set<ClassLoader> done) {
             try { hookBottomManager(loader, done); } catch (Throwable ignored) { }
+            try {
+                ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+                if (tccl != null && tccl != loader) {
+                    hookBottomManager(tccl, done);
+                }
+            } catch (Throwable ignored) { }
             try {
                 for (Field f : modules.getDeclaredFields()) {
                     if (!Modifier.isStatic(f.getModifiers())) continue;
@@ -314,7 +518,8 @@ final class CompactBar implements View.OnLayoutChangeListener {
                         if (!(c.getArg(0) instanceof InputMethodService.Insets insets)) {
                             return c.proceed();
                         }
-                        boolean floating = isFloatingKeyboard(mgr, insets);
+                        boolean behindBar = XiaomiGlassHelper.isPopupBehindBarActive();
+                        boolean floating = !behindBar && isFloatingKeyboard(mgr, insets);
                         if (floating) {
                             return c.proceed();
                         }
@@ -322,7 +527,13 @@ final class CompactBar implements View.OnLayoutChangeListener {
                         insets.contentTopInsets = 0;
                         try {
                             Object r = c.proceed();
-                            ensureBarTouchable(insets, false);
+                            if (behindBar) {
+                                if (!restrictTouchableToBottomBar(insets)) {
+                                    ensureBarTouchable(insets, false);
+                                }
+                            } else {
+                                ensureBarTouchable(insets, false);
+                            }
                             return r;
                         } finally {
                             insets.contentTopInsets = saved;
@@ -334,6 +545,43 @@ final class CompactBar implements View.OnLayoutChangeListener {
             logInfo("bottom manager hooks ready: color=" + hookedColor + ", insets=" + hookedInsets);
         }
 
+        /**
+         * While a full-height {@code TYPE_APPLICATION_MEDIA_OVERLAY} popup ({@code mSubLayer = -1})
+         * renders behind {@code sBottomView}, shrinks the IME window's touchable region to ONLY the
+         * bottom bar strip so all taps/scrolls above {@code barTop} pass straight through to the
+         * clipboard popup while bottom bar icon taps and long-press menus stay handled directly.
+         */
+        private static boolean restrictTouchableToBottomBar(InputMethodService.Insets insets) {
+            if (insets == null || insets.touchableRegion == null) return false;
+            View bar = resolveLiveBar();
+            if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) return false;
+            int w = bar.getWidth();
+            int h = bar.getHeight();
+            if (w <= 0 || h <= 0) return false;
+            try {
+                bar.getLocationInWindow(SCRATCH_LOC);
+                int barTop = SCRATCH_LOC[1];
+                if (barTop <= 0) return false;
+                View rootView = bar.getRootView();
+                int windowW = rootView != null && rootView.getWidth() > 0
+                        ? rootView.getWidth()
+                        : bar.getResources().getDisplayMetrics().widthPixels;
+                int windowH = rootView != null && rootView.getHeight() > 0
+                        ? rootView.getHeight()
+                        : bar.getResources().getDisplayMetrics().heightPixels;
+                int left = 0;
+                int top = barTop;
+                int right = Math.max(w, windowW);
+                int bottom = Math.max(top + h, windowH);
+                if (right > left && bottom > top) {
+                    insets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+                    insets.touchableRegion.set(left, top, right, bottom);
+                    return true;
+                }
+            } catch (Throwable ignored) { }
+            return false;
+        }
+
         /** Safely expands touchableRegion across the visible docked bottom bar (exact height). */
         private static void ensureBarTouchable(InputMethodService.Insets insets, boolean floating) {
             if (floating || insets == null
@@ -341,7 +589,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
                     || insets.touchableRegion == null) {
                 return;
             }
-            View bar = liveBar.get();
+            View bar = resolveLiveBar();
             if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) {
                 return;
             }
@@ -349,16 +597,19 @@ final class CompactBar implements View.OnLayoutChangeListener {
             int h = bar.getHeight();
             if (w <= 0 || h <= 0) return;
             try {
-                int[] loc = new int[2];
-                bar.getLocationInWindow(loc);
-                if (loc[1] <= 0) return;
-                int screenW = bar.getResources().getDisplayMetrics().widthPixels;
+                bar.getLocationInWindow(SCRATCH_LOC);
+                int barTop = SCRATCH_LOC[1];
+                if (barTop <= 0) return;
+                View rootView = bar.getRootView();
+                int windowW = rootView != null && rootView.getWidth() > 0
+                        ? rootView.getWidth()
+                        : bar.getResources().getDisplayMetrics().widthPixels;
                 int left = 0;
-                int top = loc[1];
-                int right = Math.max(w, screenW);
+                int top = barTop;
+                int right = Math.max(w, windowW);
                 int bottom = top + h;
                 if (right > left && bottom > top) {
-                    insets.touchableRegion.union(new Rect(left, top, right, bottom));
+                    insets.touchableRegion.op(left, top, right, bottom, Region.Op.UNION);
                 }
             } catch (Throwable ignored) { }
         }
@@ -371,8 +622,11 @@ final class CompactBar implements View.OnLayoutChangeListener {
                     || insets.touchableRegion == null) {
                 return false;
             }
-            Rect tb = insets.touchableRegion.getBounds();
-            if (tb.width() <= 0 || tb.height() <= 0) return false;
+            if (!insets.touchableRegion.getBounds(SCRATCH_RECT)) return false;
+            int tbW = SCRATCH_RECT.width();
+            int tbH = SCRATCH_RECT.height();
+            int tbBottom = SCRATCH_RECT.bottom;
+            if (tbW <= 0 || tbH <= 0) return false;
             try {
                 Field hf = bottomHelperField;
                 if (hf == null || hf.getDeclaringClass() != mgr) {
@@ -390,33 +644,31 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 }
                 if (!(imsField.get(helper) instanceof InputMethodService ims)) return false;
                 DisplayMetrics dm = ims.getResources().getDisplayMetrics();
-                int screenW = dm.widthPixels;
-                int screenH = dm.heightPixels;
-                return screenW > 0 && screenH > 0
-                        && tb.width() < screenW - 40
-                        && tb.bottom < screenH - Math.round(60 * dm.density);
+                View bar = resolveLiveBar();
+                View rootView = bar != null ? bar.getRootView() : null;
+                int hostW = rootView != null && rootView.getWidth() > 0 ? rootView.getWidth() : dm.widthPixels;
+                int hostH = rootView != null && rootView.getHeight() > 0 ? rootView.getHeight() : dm.heightPixels;
+                int navInset = bar != null ? Math.max(0, navBottomInset(bar)) : 0;
+                int bottomThreshold = navInset + Math.round(60.0f * dm.density);
+                return hostW > 0 && hostH > 0
+                        && tbW < hostW - 40
+                        && tbBottom < hostH - bottomThreshold;
             } catch (Throwable ignored) {
                 return false;
             }
         }
 
-        /**
-         * Guards both glass and opaque bar modes against pixel-sampled color glitches:
-         * - While bar glass is active: reject opaque/mismatched recolors so the bar stays
-         *   transparent glass and icons stay locked to the real keyboard theme.
-         * - While bar glass is off (solid bar): reject sudden bright/white colors (e.g. incognito
-         *   "Voice input not supported here" toast) or vivid button samples when the active
-         *   keyboard theme is dark.
-         */
         private static boolean shouldRejectColorUpdate(List<Object> args) {
             if (args == null) return false;
             SharedPreferences prefs = GlassPrefs.get();
             boolean glassOn = prefs.getBoolean(Prefs.GLASS, true);
             boolean barGlassOn = glassOn && prefs.getBoolean(Prefs.BAR_GLASS, true);
             boolean glassTheme = prefs.getBoolean(Prefs.GLASS_THEME, true);
-            boolean dark = resolveAuthoritativeDark(liveBar.get());
+            boolean dark = resolveAuthoritativeDark(resolveLiveBar());
 
-            if (barGlassOn && !popupOverBar()) {
+            // Only swallow setBottomColor completely when XiaomiBarEngine is installed to repaint icons;
+            // when KASHI_BAR=false, let HyperOS update bar icon polarity and re-apply MiGlassBarMarker after.
+            if (barGlassOn && KashiBridge.isXiaomiBarInstalled()) {
                 return true;
             }
             for (Object a : args) {
@@ -456,6 +708,12 @@ final class CompactBar implements View.OnLayoutChangeListener {
                     Object result = chain.proceed();
                     try {
                         if (result instanceof android.content.Context ctx) {
+                            DeviceCapabilities caps = DeviceCapabilities.of(ctx);
+                            if (!caps.supportsCompactBar
+                                    || (!KashiBridge.enabled(GlassPrefs.get(), ctx)
+                                            && !KashiBridge.isClipFixFullscreenUnlockEnabled(caps))) {
+                                return result;
+                            }
                             Configuration c = ctx.getResources().getConfiguration();
                             if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                                 Configuration portrait = new Configuration(c);
@@ -496,6 +754,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
         View content = popup.getContentView();
         if (content == null) return;
         View root = content.getRootView();
+        if (XiaomiArcMenu.isArcMenuRoot(root)) return;
         synchronized (CLIPPED) {
             if (!CLIPPED.containsKey(root)) {
                 CLIPPED.put(root, Boolean.FALSE);
@@ -538,20 +797,43 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
     /** Marks whether this popup currently covers the bar, then repaints the bar accordingly. */
     private static void check(View root) {
-        View bar = liveBar.get();
+        if (root == null) return;
+        if (XiaomiArcMenu.isArcMenuRoot(root)) return;
+        View bar = resolveLiveBar();
+        if (XiaomiGlassHelper.isBehindBarPopupRoot(root)) {
+            clip(root, -1);
+            lift(root, 0);
+            Boolean was;
+            synchronized (CLIPPED) { was = CLIPPED.put(root, Boolean.FALSE); }
+            boolean repaint = Boolean.TRUE.equals(was);
+            if (!popupOverBar() && panelColor != null) {
+                panelColor = null;
+                repaint = true;
+            }
+            if (!repaint && bar != null && bar.isAttachedToWindow()
+                    && (!(bar.getBackground() instanceof MiGlassBarMarker)
+                            || bar.getBackgroundTintList() != null
+                            || hasOpaqueWrapperBackground(bar))) {
+                repaint = true;
+            }
+            if (repaint) refreshBar();
+            return;
+        }
         boolean covers = false;
         int visible = 0;
-        if (bar != null && bar.isAttachedToWindow() && root.isAttachedToWindow()
-                && root.isShown() && root.getHeight() > 0) {
-            int[] at = new int[2];
-            bar.getLocationOnScreen(at);
-            int barTop = at[1];
-            root.getLocationOnScreen(at);
-            covers = at[1] < barTop && at[1] + root.getHeight() > barTop + 1;
-            visible = barTop - at[1];
+        if (bar != null && bar.isAttachedToWindow() && bar.isShown()
+                && root.isAttachedToWindow() && root.isShown() && root.getHeight() > 0) {
+            bar.getLocationOnScreen(SCRATCH_LOC);
+            int barTop = SCRATCH_LOC[1];
+            root.getLocationOnScreen(SCRATCH_LOC);
+            int rootTop = SCRATCH_LOC[1];
+            covers = rootTop < barTop && rootTop + root.getHeight() > barTop + 1;
+            visible = barTop - rootTop;
         }
         clip(root, covers ? visible : -1);
-        boolean sharedHyper = bar != null && XiaomiHyperMaterial.isCoveringBar(bar);
+        boolean sharedHyper = bar != null && KashiBridge.isXiaomiBarInstalled()
+                && XiaomiGlassHelper.isManagedPopupRoot(root)
+                && XiaomiHyperMaterial.isCoveringBar(bar);
         boolean glassy = covers && (sharedHyper || glassPanel(root));
         Integer color = covers && !glassy ? panelColor(root) : null;
         lift(root, (covers && !sharedHyper && glassPanel(root)) ? root.getHeight() - visible : 0);
@@ -563,6 +845,12 @@ final class CompactBar implements View.OnLayoutChangeListener {
             repaint = true;
         } else if (!covers && !popupOverBar() && panelColor != null) {
             panelColor = null;
+            repaint = true;
+        }
+        if (covers && !repaint && bar != null && sharedHyper
+                && (!(bar.getBackground() instanceof MiGlassBarMarker)
+                        || bar.getBackgroundTintList() != null
+                        || hasOpaqueWrapperBackground(bar))) {
             repaint = true;
         }
         if (repaint) refreshBar();
@@ -664,8 +952,16 @@ final class CompactBar implements View.OnLayoutChangeListener {
     }
 
     private static void refreshBar() {
-        View bar = liveBar.get();
-        if (bar != null) bar.post(() -> glass(bar));
+        View bar = resolveLiveBar();
+        if (bar == null || !bar.isAttachedToWindow()) return;
+        if (!REFRESH_POSTED.compareAndSet(false, true)) return;
+        bar.post(() -> {
+            REFRESH_POSTED.set(false);
+            View cur = resolveLiveBar();
+            if (cur != null && cur.isAttachedToWindow()) {
+                try { glass(cur); } catch (Throwable ignored) { }
+            }
+        });
     }
 
     // ---- Bar Slimming & Layout ----
@@ -685,6 +981,14 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
     @Override
     public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+        if (l == ol && t == ot && r == or && b == ob
+                && lastCompactNotified != -1
+                && v.getHeight() > 0) {
+            View bar = liveBar.get();
+            if (bar != null && bar.isAttachedToWindow() && bar.isShown()) {
+                return;
+            }
+        }
         if (v instanceof ViewGroup area) apply(area);
     }
 
@@ -702,7 +1006,9 @@ final class CompactBar implements View.OnLayoutChangeListener {
             pkg = PHRASE;
             stock = dimen(res, pkg, "input_bottom_height");
         }
-        boolean compactNow = GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
+        DeviceCapabilities caps = DeviceCapabilities.of(root.getContext());
+        boolean compactNow = caps.supportsCompactBar
+                && GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
         int compactFlag = compactNow ? 1 : 0;
         if (lastCompactNotified != compactFlag) {
             lastCompactNotified = compactFlag;
@@ -715,12 +1021,14 @@ final class CompactBar implements View.OnLayoutChangeListener {
                     layoutUpdatePosted = true;
                     final String resolvedPkg = pkg;
                     final int resolvedStock = stock;
-                    final boolean targetCompact = compactNow;
                     area.post(() -> {
                         layoutUpdatePosted = false;
                         if (area.isAttachedToWindow() && area.getChildCount() > 0) {
+                            DeviceCapabilities liveCaps = DeviceCapabilities.of(area.getContext());
+                            boolean liveCompact = liveCaps.supportsCompactBar
+                                    && GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
                             applyBarDimensions(area, area.getChildAt(0), res, resolvedPkg,
-                                    resolvedStock, density, targetCompact);
+                                    resolvedStock, density, liveCompact);
                         }
                     });
                 }
@@ -732,7 +1040,155 @@ final class CompactBar implements View.OnLayoutChangeListener {
         keepOverlaysAboveBar(area);
         View bar = find(root, res, pkg, "input_bottom_view");
         if (bar != null) liveBar = new WeakReference<>(bar);
+        syncInputViewPadding(area);
         glass(bar);
+    }
+
+    /**
+     * Trims any leaked nav-bar bottom padding that Gboard applied to {@code InputView} before the
+     * HyperOS bottom bar attached or became visible, and syncs live {@link Prefs#BOTTOM_PADDING}.
+     */
+    private static void syncInputViewPadding(ViewGroup area) {
+        View bar = resolveLiveBar();
+        if (bar == null || !bar.isAttachedToWindow() || !bar.isShown()) return;
+        View inputView = resolveInputView(area);
+        if (inputView == null || !inputView.isAttachedToWindow()) return;
+        int want = computeTargetInputViewPadding(inputView);
+        if (want < 0) return;
+
+        if (inputView.isInLayout() || (area != null && area.isInLayout())) {
+            inputView.post(() -> {
+                View liveB = resolveLiveBar();
+                if (liveB == null || !liveB.isAttachedToWindow() || !liveB.isShown()
+                        || !inputView.isAttachedToWindow()) {
+                    return;
+                }
+                int deferredWant = computeTargetInputViewPadding(inputView);
+                if (deferredWant >= 0) {
+                    inputView.setTag(TAG_LAST_USER_PAD, deferredWant > 0 ? deferredWant : null);
+                    inputView.setPadding(inputView.getPaddingLeft(), inputView.getPaddingTop(),
+                            inputView.getPaddingRight(), deferredWant);
+                }
+            });
+        } else {
+            inputView.setTag(TAG_LAST_USER_PAD, want > 0 ? want : null);
+            inputView.setPadding(inputView.getPaddingLeft(), inputView.getPaddingTop(),
+                    inputView.getPaddingRight(), want);
+        }
+    }
+
+    /**
+     * Returns the new bottom padding to apply to {@code inputView}, or {@code -1} if no change
+     * is needed or the current padding belongs to an unrelated Gboard offset above {@code limit}.
+     */
+    private static int computeTargetInputViewPadding(View inputView) {
+        float density = inputView.getResources().getDisplayMetrics().density;
+        if (isTabletTaskbarActive(inputView, density)
+                || isFloatingOrPhysicalKeyboard(inputView, density)) {
+            return -1;
+        }
+        int want = Hooks.desiredBottomPadding(density);
+        int limit = Hooks.navPaddingLimit(inputView, density);
+        int cur = inputView.getPaddingBottom();
+        int lastWritten = inputView.getTag(TAG_LAST_USER_PAD) instanceof Integer lp ? lp : -1;
+        boolean tracked = lastWritten > 0 && cur == lastWritten;
+        if (cur == want && want > 0 && lastWritten != want) {
+            inputView.setTag(TAG_LAST_USER_PAD, want);
+        }
+        boolean needsTrim = cur > want && (cur <= limit || tracked);
+        boolean needsGrow = want > 0 && cur < want && (cur <= limit || tracked);
+        return (needsTrim || needsGrow) ? want : -1;
+    }
+
+    private static boolean isFloatingOrPhysicalKeyboard(View inputView, float density) {
+        if (inputView == null) return false;
+        try {
+            if (XiaomiHyperMaterial.isFloatingKeyboardActive()) {
+                return true;
+            }
+            Configuration cfg = inputView.getResources().getConfiguration();
+            int h = inputView.getHeight();
+            if (cfg != null && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+                    && h > 0 && h < Math.round(120.0f * density)) {
+                return true;
+            }
+            View floating = findVisibleFloatingKeyboardArea(inputView, 0);
+            if (floating != null) {
+                View root = inputView.getRootView();
+                int rootW = root != null && root.getWidth() > 0
+                        ? root.getWidth()
+                        : inputView.getResources().getDisplayMetrics().widthPixels;
+                int rootH = root != null && root.getHeight() > 0
+                        ? root.getHeight()
+                        : inputView.getResources().getDisplayMetrics().heightPixels;
+                if (rootW > 0 && floating.getWidth() > 0 && floating.getWidth() < rootW * 0.85f) {
+                    floating.getLocationInWindow(SCRATCH_LOC);
+                    int fBottom = SCRATCH_LOC[1] + floating.getHeight();
+                    int barH = getLiveBarHeightPx();
+                    if (fBottom < rootH - barH - Math.round(24.0f * density)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static View findVisibleFloatingKeyboardArea(View v, int depth) {
+        if (v == null || depth > 10 || v.getVisibility() != View.VISIBLE) return null;
+        Object tag = v.getTag();
+        if (tag instanceof String ts && ".keyboard-base-area".equals(ts)
+                && v.getWidth() > 0 && v.getHeight() > 0) {
+            return v;
+        }
+        if (v instanceof ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findVisibleFloatingKeyboardArea(vg.getChildAt(i), depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Protects HyperOS Pad & unfolded-foldable tall taskbars (>40dp) from having their bottom inset
+     * stripped (conservatively waiting when insets are not yet attached), while preserving normal
+     * gesture-bar trimming (~16dp on Xiaomi Pad 8 Pro) and all phone behavior.
+     */
+    private static boolean isTabletTaskbarActive(View v, float density) {
+        if (v == null) return false;
+        DeviceCapabilities caps = DeviceCapabilities.of(v.getContext());
+        boolean largeScreen = caps.isTablet
+                || v.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+        if (!largeScreen) return false;
+        int nav = Hooks.navBottomInset(v);
+        return nav < 0 || nav > Math.round(40.0f * density);
+    }
+
+    private static View resolveInputView(ViewGroup area) {
+        View cached = liveInputView.get();
+        if (cached != null && cached.isAttachedToWindow()) return cached;
+        if (area != null && area.getParent() instanceof ViewGroup panel) {
+            View inputArea = panel.findViewById(android.R.id.inputArea);
+            View found = findByClassName(inputArea, INPUT_VIEW_CLASS, 0);
+            if (found != null) {
+                liveInputView = new WeakReference<>(found);
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static View findByClassName(View v, String clsName, int depth) {
+        if (v == null || depth > 6) return null;
+        if (clsName.equals(v.getClass().getName())) return v;
+        if (v instanceof ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findByClassName(vg.getChildAt(i), clsName, depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     private static void applyBarDimensions(
@@ -787,31 +1243,39 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 changed |= setTop(view, Math.max(0, scaled));
             }
             if (changed) root.requestLayout();
-        } else if (!compactNow && root.getTag(TAG_ORIG_HEIGHT) instanceof Integer origH) {
+        } else if (!compactNow) {
             boolean changed = false;
-            root.setTag(TAG_ORIG_HEIGHT, null);
-            int restoreH = origH > 0 ? origH : stock;
-            if (rootLp.height != restoreH) {
-                rootLp.height = restoreH;
-                changed = true;
+            if (root.getTag(TAG_ORIG_HEIGHT) instanceof Integer origH) {
+                root.setTag(TAG_ORIG_HEIGHT, null);
+                int restoreH = origH > 0 ? origH : stock;
+                if (rootLp.height != restoreH) {
+                    rootLp.height = restoreH;
+                    changed = true;
+                }
             }
+            // In stock 55dp mode, keep bar icons & badges 6dp from the top (matching v1.1 KashiIme).
+            int stockIconTop = Math.round(STOCK_ICON_TOP_DP * density);
             for (String name : BUTTONS) {
                 View view = find(root, res, pkg, name);
-                if (view != null && view.getTag(TAG_ORIG_MARGIN) instanceof Integer origTop) {
-                    view.setTag(TAG_ORIG_MARGIN, null);
-                    changed |= setTop(view, origTop);
+                if (view != null) {
+                    saveOriginalTop(view);
+                    changed |= setTop(view, stockIconTop);
                 }
             }
             for (String name : SCALED) {
                 View view = find(root, res, pkg, name);
-                if (view != null) {
-                    if (name.equals("input_bottom_seek_bar") && view.getTranslationY() != 0.0f) {
-                        view.setTranslationY(0.0f);
-                    }
-                    if (view.getTag(TAG_ORIG_MARGIN) instanceof Integer origTop) {
-                        view.setTag(TAG_ORIG_MARGIN, null);
-                        changed |= setTop(view, origTop);
-                    }
+                if (view == null) continue;
+                if (name.startsWith("red_point")) {
+                    saveOriginalTop(view);
+                    changed |= setTop(view, stockIconTop);
+                    continue;
+                }
+                if (name.equals("input_bottom_seek_bar") && view.getTranslationY() != 0.0f) {
+                    view.setTranslationY(0.0f);
+                }
+                if (view.getTag(TAG_ORIG_MARGIN) instanceof Integer origTop) {
+                    view.setTag(TAG_ORIG_MARGIN, null);
+                    changed |= setTop(view, origTop);
                 }
             }
             if (changed) root.requestLayout();
@@ -828,10 +1292,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
     // ---- Glass Coordination (Capsule-Free, Single-Piece Backdrop) ----
 
     private static volatile boolean blurBroken;
-    private static volatile boolean hiddenApiReady;
-    private static volatile int lastEngineGlassBits = -1;
-    private static volatile int lastEngineBarGlass = -1;
-    private static volatile int lastEngineOpaquePopup = -1;
+    private static volatile int lastEngineStateBits = -1;
     private static volatile WeakReference<View> lastGlassBar;
     private static volatile boolean hyperCallbackRegistered;
     private static volatile Integer plainColor;
@@ -847,23 +1308,32 @@ final class CompactBar implements View.OnLayoutChangeListener {
             (sp, key) -> {
                 if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
                         || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)
-                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)) {
-                    boolean compactChanged = key == null || Prefs.COMPACT_BAR.equals(key);
+                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)
+                        || Prefs.BOTTOM_PADDING.equals(key)) {
+                    boolean layoutChanged = key == null || Prefs.COMPACT_BAR.equals(key)
+                            || Prefs.BOTTOM_PADDING.equals(key);
                     refreshBar();
-                    if (compactChanged) {
+                    if (layoutChanged) {
                         List<Map.Entry<ViewGroup, CompactBar>> entries;
                         synchronized (ATTACHED) {
                             entries = new java.util.ArrayList<>(ATTACHED.entrySet());
                         }
-                        for (Map.Entry<ViewGroup, CompactBar> e : entries) {
-                            ViewGroup area = e.getKey();
-                            CompactBar cb = e.getValue();
-                            if (area != null && cb != null && area.isAttachedToWindow()) {
-                                area.post(() -> {
-                                    if (area.isAttachedToWindow()) {
-                                        try { cb.apply(area); } catch (Throwable ignored) { }
-                                    }
-                                });
+                        if (entries.isEmpty()) {
+                            View bar = liveBar.get();
+                            if (bar != null && bar.isAttachedToWindow()) {
+                                bar.post(() -> syncInputViewPadding(null));
+                            }
+                        } else {
+                            for (Map.Entry<ViewGroup, CompactBar> e : entries) {
+                                ViewGroup area = e.getKey();
+                                CompactBar cb = e.getValue();
+                                if (area != null && cb != null && area.isAttachedToWindow()) {
+                                    area.post(() -> {
+                                        if (area.isAttachedToWindow()) {
+                                            try { cb.apply(area); } catch (Throwable ignored) { }
+                                        }
+                                    });
+                                }
                             }
                         }
                     }
@@ -885,20 +1355,14 @@ final class CompactBar implements View.OnLayoutChangeListener {
             boolean barGlass,
             boolean opaquePopup) {
         try {
-            int glassBits = (glassEnabled ? 1 : 0) | (glassTheme ? 2 : 0) | (night ? 4 : 0);
-            if (lastEngineGlassBits != glassBits) {
-                lastEngineGlassBits = glassBits;
-                XiaomiBarEngine.notifyGlassState(glassEnabled, glassTheme, night);
-            }
-            int bg = barGlass ? 1 : 0;
-            if (lastEngineBarGlass != bg) {
-                lastEngineBarGlass = bg;
-                XiaomiBarEngine.notifyBarGlass(barGlass);
-            }
-            int op = opaquePopup ? 1 : 0;
-            if (lastEngineOpaquePopup != op) {
-                lastEngineOpaquePopup = op;
-                XiaomiBarEngine.notifyOpaquePopupCoveringBar(opaquePopup);
+            int bits = (glassEnabled ? 1 : 0)
+                    | (glassTheme ? 2 : 0)
+                    | (night ? 4 : 0)
+                    | (barGlass ? 8 : 0)
+                    | (opaquePopup ? 16 : 0);
+            if (lastEngineStateBits != bits) {
+                lastEngineStateBits = bits;
+                XiaomiBarEngine.notifyBarState(glassEnabled, glassTheme, barGlass, night, opaquePopup);
             }
         } catch (Throwable ignored) { }
     }
@@ -907,17 +1371,21 @@ final class CompactBar implements View.OnLayoutChangeListener {
         WeakReference<View> ref = lastGlassBar;
         View bar = ref != null ? ref.get() : null;
         if (bar != null && bar.isAttachedToWindow()) {
-            bar.post(() -> {
-                try { glass(bar); } catch (Throwable ignored) { }
-            });
+            liveBar = new WeakReference<>(bar);
+            refreshBar();
         }
     }
 
     private static boolean resolveAuthoritativeDark(View bar) {
-        Boolean detected = XiaomiHyperMaterial.getDetectedDarkMode(bar);
-        if (detected != null) return detected;
+        if (GlassPrefs.get().getBoolean(Prefs.GLASS, true)) {
+            Boolean detected = XiaomiHyperMaterial.getDetectedDarkMode(bar);
+            if (detected != null) return detected;
+        }
         try {
-            return (Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            Resources res = bar != null && bar.getResources() != null
+                    ? bar.getResources()
+                    : Resources.getSystem();
+            return (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
         } catch (Throwable ignored) {
             return false;
@@ -934,11 +1402,12 @@ final class CompactBar implements View.OnLayoutChangeListener {
         }
 
         SharedPreferences prefs = GlassPrefs.get();
+        DeviceCapabilities caps = DeviceCapabilities.of(bar.getContext());
         Integer panel = popupOverBar() ? panelColor : null;
-        boolean glassEnabled = prefs.getBoolean(Prefs.GLASS, true);
-        boolean barGlassPref = prefs.getBoolean(Prefs.BAR_GLASS, true);
+        boolean glassEnabled = Prefs.isEffectiveEnabled(prefs, Prefs.GLASS, caps);
+        boolean barGlassPref = Prefs.isEffectiveEnabled(prefs, Prefs.BAR_GLASS, caps);
         boolean on = glassEnabled && barGlassPref;
-        boolean glassTheme = prefs.getBoolean(Prefs.GLASS_THEME, true);
+        boolean glassTheme = Prefs.isEffectiveEnabled(prefs, Prefs.GLASS_THEME, caps);
         boolean opaquePanel = !on && panel != null;
         Drawable bg = bar.getBackground();
 
@@ -1000,11 +1469,14 @@ final class CompactBar implements View.OnLayoutChangeListener {
         Object currentRoot = viewRoot(bar);
         if (currentRoot == null) return;
         watchBlur(bar);
+        if (bar.getBackgroundTintList() != null) {
+            bar.setBackgroundTintList(null);
+        }
         clearWrapperBackgrounds(bar);
 
-        if (XiaomiHyperMaterial.isCoveringBar(bar)) {
-            // Single-piece decorView HyperMaterial backdrop covers keyboard + bar seamlessly;
-            // keep the bar itself completely transparent (capsule-free icons only).
+        if (XiaomiHyperMaterial.isCoveringBar(bar) || XiaomiGlassHelper.isPopupBehindBarActive()) {
+            // Single-piece decorView HyperMaterial backdrop (or full-height behind-bar popup glass)
+            // covers keyboard/clipboard + bar seamlessly; keep the bar itself completely transparent.
             boolean foreignBg = bg != null && !(bg instanceof MiGlassBarMarker)
                     && !(bg instanceof GlassLayer) && !(bg instanceof PanelColor);
             if (bg instanceof GlassLayer layer) {
@@ -1013,6 +1485,8 @@ final class CompactBar implements View.OnLayoutChangeListener {
             if (!(bg instanceof MiGlassBarMarker marker) || !marker.sameRoot(currentRoot)
                     || marker.color != color) {
                 bar.setBackground(new MiGlassBarMarker(color, currentRoot));
+            } else {
+                bar.invalidate();
             }
             if (foreignBg) {
                 try { XiaomiBarEngine.refreshBarState(); } catch (Throwable ignored) { }
@@ -1037,10 +1511,13 @@ final class CompactBar implements View.OnLayoutChangeListener {
             return;
         }
 
-        if (bg instanceof GlassLayer layer && layer.sameRoot(currentRoot)) {
-            layer.update(color, tint, radius, true);
-            bar.invalidate();
-            return;
+        if (bg instanceof GlassLayer layer) {
+            if (layer.sameRoot(currentRoot)) {
+                layer.update(color, tint, radius, true);
+                bar.invalidate();
+                return;
+            }
+            layer.release();
         }
 
         try {
@@ -1074,11 +1551,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
     }
 
     private static void ensureHiddenApi() {
-        if (hiddenApiReady) return;
-        hiddenApiReady = true;
-        try {
-            HiddenApiBypass.addHiddenApiExemptions("L");
-        } catch (Throwable ignored) { }
+        XiaomiEngineConfig.ensureHiddenApi();
     }
 
     private static void ensureBlurMethods(Drawable blur) {
@@ -1099,19 +1572,48 @@ final class CompactBar implements View.OnLayoutChangeListener {
         }
     }
 
+    private static boolean isInputPanelContainer(ViewParent parent) {
+        if (!(parent instanceof LinearLayout panel)) return false;
+        int n = panel.getChildCount();
+        for (int i = 0; i < n; i++) {
+            View child = panel.getChildAt(i);
+            if (child != null && child.getId() == android.R.id.inputArea) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasOpaqueWrapperBackground(View bar) {
+        if (bar == null) return false;
+        ViewParent p = bar.getParent();
+        for (int depth = 0; p instanceof View v && depth < 6; depth++) {
+            if (v instanceof LinearLayout && v.getId() == android.R.id.content) break;
+            if (v.getBackground() != null || v.getBackgroundTintList() != null) {
+                return true;
+            }
+            if (isInputPanelContainer(v.getParent())) {
+                break;
+            }
+            p = v.getParent();
+        }
+        return false;
+    }
+
     private static void clearWrapperBackgrounds(View bar) {
         if (bar.getElevation() != 0f) bar.setElevation(0f);
+        if (bar.getBackgroundTintList() != null) bar.setBackgroundTintList(null);
         ViewParent p = bar.getParent();
         for (int depth = 0; p instanceof View v && depth < 6; depth++) {
             if (v instanceof LinearLayout && v.getId() == android.R.id.content) break;
             if (v.getElevation() != 0f) v.setElevation(0f);
+            if (v.getBackgroundTintList() != null) v.setBackgroundTintList(null);
             Drawable bg = v.getBackground();
             if (bg != null) {
                 if (v.getTag(WRAPPER_BG_TAG) == null) v.setTag(WRAPPER_BG_TAG, bg);
                 v.setBackground(null);
             }
-            if (v.getParent() instanceof LinearLayout panel
-                    && panel.findViewById(android.R.id.inputArea) != null) {
+            if (isInputPanelContainer(v.getParent())) {
                 break;
             }
             p = v.getParent();
@@ -1125,8 +1627,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
                 v.setTag(WRAPPER_BG_TAG, null);
                 if (v.getBackground() == null) v.setBackground(orig);
             }
-            if (v.getParent() instanceof LinearLayout panel
-                    && panel.findViewById(android.R.id.inputArea) != null) {
+            if (isInputPanelContainer(v.getParent())) {
                 break;
             }
             p = v.getParent();
@@ -1234,6 +1735,7 @@ final class CompactBar implements View.OnLayoutChangeListener {
 
         @Override public void draw(Canvas canvas) {
             // Single-piece XiaomiHyperMaterial backdrop already draws behind the bar.
+            XiaomiBarEngine.drawBehindBarShortcutCircles(canvas, getCallback(), getBounds());
         }
     }
 
@@ -1308,8 +1810,46 @@ final class CompactBar implements View.OnLayoutChangeListener {
         if (!(area.getParent() instanceof LinearLayout panel)) return;
         if (!(panel.getParent() instanceof ViewGroup content)) return;
         int barHeight = area.getVisibility() == View.VISIBLE ? area.getHeight() : 0;
-        if (barHeight <= 0) return;
         View input = panel.findViewById(android.R.id.inputArea);
+        boolean inLayout = area.isInLayout() || (input != null && input.isInLayout());
+        if (barHeight <= 0) {
+            if (input instanceof ViewGroup inputArea) {
+                if (inputArea.getTag(INPUT_MIN_KEY) instanceof Integer baseMin) {
+                    inputArea.setTag(PILL_ACTIVE_KEY, Boolean.FALSE);
+                    if (Math.abs(inputArea.getMinimumHeight() - baseMin) > 2) {
+                        if (inLayout) {
+                            final int targetMin = baseMin;
+                            inputArea.post(() -> {
+                                if (Math.abs(inputArea.getMinimumHeight() - targetMin) > 2) {
+                                    inputArea.setMinimumHeight(targetMin);
+                                }
+                            });
+                        } else {
+                            inputArea.setMinimumHeight(baseMin);
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < content.getChildCount(); i++) {
+                View child = content.getChildAt(i);
+                if (child == panel || !(child instanceof ViewGroup)) continue;
+                if (child.getTag(OVERLAY_PAD_KEY) instanceof Integer base && child.getPaddingBottom() != base) {
+                    if (inLayout || child.isInLayout()) {
+                        final int targetPad = base;
+                        child.post(() -> {
+                            if (child.getPaddingBottom() != targetPad) {
+                                child.setPadding(child.getPaddingLeft(), child.getPaddingTop(),
+                                        child.getPaddingRight(), targetPad);
+                            }
+                        });
+                    } else {
+                        child.setPadding(child.getPaddingLeft(), child.getPaddingTop(),
+                                child.getPaddingRight(), base);
+                    }
+                }
+            }
+            return;
+        }
         if (!(input instanceof ViewGroup inputArea) || inputArea == area
                 || inputArea.getVisibility() != View.VISIBLE) {
             return;
@@ -1318,9 +1858,24 @@ final class CompactBar implements View.OnLayoutChangeListener {
         int baseMin = inputArea.getTag(INPUT_MIN_KEY) instanceof Integer saved
                 ? saved : inputArea.getMinimumHeight();
         inputArea.setTag(INPUT_MIN_KEY, baseMin);
+        boolean hasVisibleOverlay = false;
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            if (child != panel && child instanceof ViewGroup
+                    && child.getVisibility() == View.VISIBLE && child.isShown()
+                    && child.getHeight() > barHeight * 2) {
+                hasVisibleOverlay = true;
+                break;
+            }
+        }
+        boolean physicalKeyboard = false;
+        try {
+            Configuration cfg = inputArea.getResources().getConfiguration();
+            physicalKeyboard = cfg != null && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+        } catch (Throwable ignored) { }
         boolean wasPill = Boolean.TRUE.equals(inputArea.getTag(PILL_ACTIVE_KEY));
         boolean pill = false;
-        if (h > 0 && inputArea.isShown()) {
+        if (h > 0 && inputArea.isShown() && hasVisibleOverlay && !physicalKeyboard) {
             int natural = wasPill ? Math.max(0, h - barHeight) : h;
             int enterLimit = barHeight * 2;
             int exitLimit = barHeight * 3;
@@ -1330,7 +1885,6 @@ final class CompactBar implements View.OnLayoutChangeListener {
         int wantMin = pill
                 ? Math.max(baseMin, (wasPill ? Math.max(0, h - barHeight) : h) + barHeight)
                 : baseMin;
-        boolean inLayout = area.isInLayout() || inputArea.isInLayout();
         if (Math.abs(inputArea.getMinimumHeight() - wantMin) > 2) {
             if (inLayout) {
                 final int targetMin = wantMin;
@@ -1349,7 +1903,8 @@ final class CompactBar implements View.OnLayoutChangeListener {
             int base = child.getTag(OVERLAY_PAD_KEY) instanceof Integer saved
                     ? saved : child.getPaddingBottom();
             child.setTag(OVERLAY_PAD_KEY, base);
-            boolean canLift = pill && child.getHeight() > barHeight * 2;
+            boolean canLift = pill && child.getVisibility() == View.VISIBLE
+                    && child.isShown() && child.getHeight() > barHeight * 2;
             int want = base + (canLift ? barHeight : 0);
             if (child.getPaddingBottom() != want) {
                 if (inLayout || child.isInLayout()) {
@@ -1377,16 +1932,29 @@ final class CompactBar implements View.OnLayoutChangeListener {
         return true;
     }
 
-    private static final Map<String, Integer> IDS = new ConcurrentHashMap<>();
+    private static final WeakHashMap<Resources, ConcurrentHashMap<String, Integer>> IDS =
+            new WeakHashMap<>();
 
     private static int id(Resources res, String pkg, String type, String name) {
-        String key = pkg + ':' + type + '/' + name;
-        Integer id = IDS.get(key);
-        if (id == null) {
-            id = res.getIdentifier(name, type, pkg);
-            IDS.put(key, id);
+        if (res == null || pkg == null || type == null || name == null) return 0;
+        ConcurrentHashMap<String, Integer> map;
+        synchronized (IDS) {
+            map = IDS.get(res);
+            if (map == null) {
+                map = new ConcurrentHashMap<>();
+                IDS.put(res, map);
+            }
         }
-        return id;
+        String key = pkg + ':' + type + '/' + name;
+        Integer id = map.get(key);
+        if (id != null && id != 0) {
+            return id;
+        }
+        int resolved = res.getIdentifier(name, type, pkg);
+        if (resolved != 0) {
+            map.put(key, resolved);
+        }
+        return resolved;
     }
 
     private static View find(View root, Resources res, String pkg, String name) {

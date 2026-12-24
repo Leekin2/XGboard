@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
+import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -42,19 +43,21 @@ final class XiaomiGboardBridge {
     private static final int GBOARD_REDO = -10147;
     private static final String MODULE_MANAGER = "com.google.android.libraries.inputmethod.module.ModuleManager";
 
+    private static final Object LOCK = new Object();
+
     private static WeakReference<InputMethodService> sLastIms = new WeakReference<>(null);
     private static ClassLoader sEventLoader;
     private static long sEventRetryMs;
     private static Method sSink;
     private static Method sFactory;
     private static Constructor<?> sKeyData;
-    private static Object sManager;
+    private static WeakReference<Object> sManager = new WeakReference<>(null);
     private static Field sWrapperClass;
     private static final List<Field> sSlots = new ArrayList<>();
     private static final Set<Field> sStale = new HashSet<>();
 
     private static ClassLoader sUndoLoader;
-    private static Object sUndoInfo;
+    private static WeakReference<Object> sUndoInfo = new WeakReference<>(null);
     private static long sUndoRetry;
     private static Class<?> sUndoImpl;
     private static Field sUndoStackF;
@@ -69,18 +72,20 @@ final class XiaomiGboardBridge {
         return ims != null && GBOARD_PKG.equals(ims.getPackageName());
     }
 
-    private static synchronized void syncImsInstance(InputMethodService ims) {
+    private static void syncImsInstance(InputMethodService ims) {
         if (ims == null) return;
-        InputMethodService prev = sLastIms.get();
-        if (prev != ims) {
-            sLastIms = new WeakReference<>(ims);
-            // Clear instance-scoped references so recreated LatinIME instances never use dead managers.
-            sManager = null;
-            sWrapperClass = null;
-            sSlots.clear();
-            sStale.clear();
-            sUndoInfo = null;
-            sUndoRetry = 0L;
+        synchronized (LOCK) {
+            InputMethodService prev = sLastIms.get();
+            if (prev != ims) {
+                sLastIms = new WeakReference<>(ims);
+                // Clear instance-scoped references so recreated LatinIME instances never use dead managers.
+                sManager = new WeakReference<>(null);
+                sWrapperClass = null;
+                sSlots.clear();
+                sStale.clear();
+                sUndoInfo = new WeakReference<>(null);
+                sUndoRetry = 0L;
+            }
         }
     }
 
@@ -104,7 +109,7 @@ final class XiaomiGboardBridge {
     }
 
     /**
-     * Reads Gboard's spacebar contentDescription (which carries the active language label)
+     * Reads Gboard's spacebar signature (combining contentDescription and inner language label)
      * for lightweight verification of whether {@code -10011} switched languages.
      */
     static String readSpacebarLanguageSignature(InputMethodService ims) {
@@ -114,23 +119,83 @@ final class XiaomiGboardBridge {
             Window win = dlg != null ? dlg.getWindow() : null;
             View decor = win != null ? win.getDecorView() : null;
             if (decor == null) return null;
-            return findSpaceKeyDescription(decor, 0);
+            View root = decor.findViewById(android.R.id.inputArea);
+            if (root == null) root = decor;
+            return findSpaceKeyDescription(root, 0);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static String findSpaceKeyDescription(View view, int depth) {
-        if (view == null || depth > 14 || !view.isShown()) return null;
+    private static boolean isSpaceKeyView(View view) {
+        Object tag = view.getTag();
+        if (tag != null) {
+            String ts = tag.toString();
+            if (!ts.contains("backspace")
+                    && (ts.contains(".space_bar") || ts.contains(".for-space-bar")
+                    || ts.contains(".for-space-key") || ts.contains("key_pos_space"))) {
+                return true;
+            }
+        }
         int id = view.getId();
-        if (id > 0) {
+        if (id != View.NO_ID && id != 0) {
             try {
                 String entry = view.getResources().getResourceEntryName(id);
-                if (entry != null && (entry.equals("key_pos_space") || entry.contains("space"))) {
-                    CharSequence desc = view.getContentDescription();
-                    if (desc != null && desc.length() > 0) return desc.toString();
+                if (entry != null && !entry.contains("backspace")
+                        && (entry.equals("key_pos_space") || entry.endsWith("_space") || entry.equals("space"))) {
+                    return true;
                 }
             } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
+    private static String findSpaceLabelText(View view, int depth) {
+        if (view == null || depth > 6 || view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof TextView tv) {
+            Object tag = tv.getTag();
+            boolean isSpaceLabel = tag != null && tag.toString().contains(".label.for-space-key");
+            CharSequence txt = tv.getText();
+            if (txt != null && txt.length() > 0 && (isSpaceLabel || depth > 0)) {
+                return txt.toString();
+            }
+        }
+        if (view instanceof ViewGroup vg) {
+            String fallback = null;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View child = vg.getChildAt(i);
+                if (child == null || child.getVisibility() != View.VISIBLE) continue;
+                if (child instanceof TextView tv) {
+                    Object tag = tv.getTag();
+                    CharSequence txt = tv.getText();
+                    if (txt != null && txt.length() > 0) {
+                        if (tag != null && tag.toString().contains(".label.for-space-key")) {
+                            return txt.toString();
+                        }
+                        if (fallback == null) fallback = txt.toString();
+                    }
+                } else if (child instanceof ViewGroup) {
+                    String found = findSpaceLabelText(child, depth + 1);
+                    if (found != null) return found;
+                }
+            }
+            return fallback;
+        }
+        return null;
+    }
+
+    private static String findSpaceKeyDescription(View view, int depth) {
+        if (view == null || depth > 22 || view.getVisibility() != View.VISIBLE || !view.isShown()) return null;
+        if (isSpaceKeyView(view)) {
+            CharSequence desc = view.getContentDescription();
+            String descStr = desc != null && desc.length() > 0 ? desc.toString() : "";
+            String labelStr = findSpaceLabelText(view, 0);
+            if (labelStr == null) labelStr = "";
+            if (!descStr.isEmpty() && !labelStr.isEmpty()) {
+                return descStr + "|" + labelStr;
+            }
+            if (!labelStr.isEmpty()) return labelStr;
+            if (!descStr.isEmpty()) return descStr;
         }
         if (view instanceof ViewGroup vg) {
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -161,13 +226,21 @@ final class XiaomiGboardBridge {
             if (held.isEmpty()) {
                 return sendExtensionEvent(ims, extClass, GBOARD_OPEN_EXTENSION);
             }
-            sendExtensionEvent(ims, extClass, GBOARD_CLOSE_EXTENSION);
+            if (!sendExtensionEvent(ims, extClass, GBOARD_CLOSE_EXTENSION)) {
+                return false;
+            }
             boolean closedAny = false;
+            List<Field> stillHeld = new ArrayList<>();
             for (Field f : held) {
                 if (holds(f, cls)) {
-                    sStale.add(f);
+                    stillHeld.add(f);
                 } else {
                     closedAny = true;
+                }
+            }
+            if (closedAny && !stillHeld.isEmpty()) {
+                synchronized (LOCK) {
+                    sStale.addAll(stillHeld);
                 }
             }
             return closedAny || sendExtensionEvent(ims, extClass, GBOARD_OPEN_EXTENSION);
@@ -182,8 +255,15 @@ final class XiaomiGboardBridge {
             syncImsInstance(ims);
             Object stack = undoStack(ims);
             if (stack == null) return -1;
-            Integer idx = (Integer) sUndoIdx.get(stack);
-            Object listObj = sUndoList.get(stack);
+            Field idxF;
+            Field listF;
+            synchronized (LOCK) {
+                idxF = sUndoIdx;
+                listF = sUndoList;
+            }
+            if (idxF == null || listF == null) return -1;
+            Integer idx = (Integer) idxF.get(stack);
+            Object listObj = listF.get(stack);
             if (idx != null && listObj instanceof List<?> list) {
                 int size = list.size();
                 if (idx >= 0 && idx < size) {
@@ -209,24 +289,58 @@ final class XiaomiGboardBridge {
     private static Object undoStack(InputMethodService ims) throws Exception {
         if (!isGboard(ims)) return null;
         ClassLoader cl = ims.getClass().getClassLoader();
-        if (sUndoLoader != cl) {
-            sUndoLoader = cl;
-            sUndoInfo = null;
-            sUndoRetry = 0L;
+        Object info;
+        Field taskF;
+        Method objM;
+        Class<?> implCls;
+        Field stackF;
+        synchronized (LOCK) {
+            if (sUndoLoader != cl) {
+                sUndoLoader = cl;
+                sUndoInfo = new WeakReference<>(null);
+                sUndoRetry = 0L;
+            }
+            info = sUndoInfo.get();
+            if (info == null) {
+                long now = SystemClock.uptimeMillis();
+                if (now < sUndoRetry) return null;
+                sUndoRetry = now + 5000L;
+                if (!findUndoLocked(ims, cl)) return null;
+                info = sUndoInfo.get();
+            }
+            taskF = sUndoTask;
+            objM = sUndoObj;
+            implCls = sUndoImpl;
+            stackF = sUndoStackF;
         }
-        if (sUndoInfo == null) {
-            long now = SystemClock.uptimeMillis();
-            if (now < sUndoRetry) return null;
-            sUndoRetry = now + 5000L;
-            if (!findUndo(ims, cl)) return null;
+        if (info == null || taskF == null || objM == null || implCls == null || stackF == null) {
+            return null;
         }
-        Object task = sUndoTask.get(sUndoInfo);
-        if ((task instanceof Future<?> f && !f.isDone()) || task == null) return null;
-        Object moduleObj = sUndoObj.invoke(sUndoInfo);
-        return sUndoImpl.isInstance(moduleObj) ? sUndoStackF.get(moduleObj) : null;
+        try {
+            Object task = taskF.get(info);
+            if (task == null) return null;
+            if (task instanceof Future<?> f) {
+                if (f.isCancelled()) {
+                    synchronized (LOCK) {
+                        sUndoInfo = new WeakReference<>(null);
+                        sUndoRetry = 0L;
+                    }
+                    return null;
+                }
+                if (!f.isDone()) return null;
+            }
+            Object moduleObj = objM.invoke(info);
+            return implCls.isInstance(moduleObj) ? stackF.get(moduleObj) : null;
+        } catch (Throwable t) {
+            synchronized (LOCK) {
+                sUndoInfo = new WeakReference<>(null);
+                sUndoRetry = 0L;
+            }
+            return null;
+        }
     }
 
-    private static boolean findUndo(InputMethodService ims, ClassLoader cl) throws Exception {
+    private static boolean findUndoLocked(InputMethodService ims, ClassLoader cl) throws Exception {
         Class<?> mmCls = Class.forName(MODULE_MANAGER, false, cl);
         Class<?> infoCls = Class.forName(MODULE_MANAGER + "$ModuleInfo", false, cl);
         Object mm = mmCls.getMethod("getInstance", Context.class).invoke(null, ims);
@@ -248,32 +362,41 @@ final class XiaomiGboardBridge {
             f.setAccessible(true);
             Object mapObj = f.get(mm);
             if (!(mapObj instanceof Map<?, ?> map)) continue;
-            for (Object entry : map.values()) {
-                if (!infoCls.isInstance(entry) && initInfoF != null && initInfoF.getDeclaringClass().isInstance(entry)) {
-                    entry = initInfoF.get(entry);
-                }
-                if (!infoCls.isInstance(entry)) continue;
-                Object task = taskF.get(entry);
-                if (!(task instanceof Future<?> fut) || !fut.isDone()) continue;
-                Object mod = getObj.invoke(entry);
-                if (mod == null) continue;
-                for (Field mf : mod.getClass().getDeclaredFields()) {
-                    if (!Modifier.isStatic(mf.getModifiers()) && isUndoStack(mf.getType())) {
-                        mf.setAccessible(true);
-                        sUndoImpl = mod.getClass();
-                        sUndoStackF = mf;
-                        sUndoTask = taskF;
-                        sUndoObj = getObj;
-                        sUndoInfo = entry;
-                        return true;
+            Object[] entries;
+            try {
+                entries = map.values().toArray();
+            } catch (Throwable ignored) {
+                continue;
+            }
+            for (Object rawEntry : entries) {
+                try {
+                    Object entry = rawEntry;
+                    if (!infoCls.isInstance(entry) && initInfoF != null && initInfoF.getDeclaringClass().isInstance(entry)) {
+                        entry = initInfoF.get(entry);
                     }
-                }
+                    if (!infoCls.isInstance(entry)) continue;
+                    Object task = taskF.get(entry);
+                    if (!(task instanceof Future<?> fut) || !fut.isDone() || fut.isCancelled()) continue;
+                    Object mod = getObj.invoke(entry);
+                    if (mod == null) continue;
+                    for (Field mf : mod.getClass().getDeclaredFields()) {
+                        if (!Modifier.isStatic(mf.getModifiers()) && isUndoStackLocked(mf.getType())) {
+                            mf.setAccessible(true);
+                            sUndoImpl = mod.getClass();
+                            sUndoStackF = mf;
+                            sUndoTask = taskF;
+                            sUndoObj = getObj;
+                            sUndoInfo = new WeakReference<>(entry);
+                            return true;
+                        }
+                    }
+                } catch (Throwable ignored) { }
             }
         }
         return false;
     }
 
-    private static boolean isUndoStack(Class<?> cls) {
+    private static boolean isUndoStackLocked(Class<?> cls) {
         if (cls.isPrimitive() || cls.isInterface()
                 || cls.getName().startsWith("java.")
                 || cls.getName().startsWith("android.")) {
@@ -306,17 +429,25 @@ final class XiaomiGboardBridge {
     }
 
     private static boolean sendCode(InputMethodService ims, int code, Object data) {
+        Constructor<?> keyDataCtor;
+        Method factoryM;
+        Method sinkM;
+        synchronized (LOCK) {
+            keyDataCtor = sKeyData;
+            factoryM = sFactory;
+            sinkM = sSink;
+        }
         try {
-            if (sKeyData == null || sFactory == null || sSink == null) return false;
-            Object keyData = sKeyData.newInstance(code, null, data, Integer.MAX_VALUE);
-            Object event = sFactory.invoke(null, keyData);
+            if (keyDataCtor == null || factoryM == null || sinkM == null) return false;
+            Object keyData = keyDataCtor.newInstance(code, null, data, Integer.MAX_VALUE);
+            Object event = factoryM.invoke(null, keyData);
             if (event == null) return false;
-            sSink.invoke(ims, event);
+            sinkM.invoke(ims, event);
             return true;
         } catch (Throwable t) {
             Log.w(XiaomiEngineConfig.TAG, "sendCode " + code, t);
             // Allow rediscovery on next invocation in case Gboard updated or wrong sink was bound.
-            synchronized (XiaomiGboardBridge.class) {
+            synchronized (LOCK) {
                 sSink = null;
                 sFactory = null;
                 sKeyData = null;
@@ -334,8 +465,17 @@ final class XiaomiGboardBridge {
     private static List<Field> slotsHolding(InputMethodService ims, Class<?> cls) throws Exception {
         List<Field> held = new ArrayList<>();
         if (findManager(ims)) {
-            for (Field f : sSlots) {
-                if (!sStale.contains(f) && holds(f, cls)) {
+            List<Field> snapshot;
+            synchronized (LOCK) {
+                snapshot = new ArrayList<>(sSlots.size());
+                for (Field f : sSlots) {
+                    if (!sStale.contains(f)) {
+                        snapshot.add(f);
+                    }
+                }
+            }
+            for (Field f : snapshot) {
+                if (holds(f, cls)) {
                     held.add(f);
                 }
             }
@@ -344,13 +484,22 @@ final class XiaomiGboardBridge {
     }
 
     private static boolean holds(Field field, Class<?> cls) throws Exception {
-        Object wrapper = field.get(sManager);
-        return wrapper != null && sWrapperClass.get(wrapper) == cls;
+        Object mgr;
+        Field wrapperF;
+        synchronized (LOCK) {
+            mgr = sManager.get();
+            wrapperF = sWrapperClass;
+        }
+        if (mgr == null || wrapperF == null) return false;
+        Object wrapper = field.get(mgr);
+        return wrapper != null && wrapperF.get(wrapper) == cls;
     }
 
     private static boolean findManager(InputMethodService ims) throws Exception {
         syncImsInstance(ims);
-        if (sManager != null) return true;
+        synchronized (LOCK) {
+            if (sManager.get() != null) return true;
+        }
         for (Class<?> c = ims.getClass(); c != null && c != InputMethodService.class; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
                 if (f.getType().isPrimitive() || Modifier.isStatic(f.getModifiers())) continue;
@@ -368,15 +517,18 @@ final class XiaomiGboardBridge {
                 }
                 for (Map.Entry<Class<?>, List<Field>> entry : grouped.entrySet()) {
                     if (entry.getValue().size() >= 2) {
-                        sManager = candidate;
-                        sWrapperClass = singleClassField(entry.getKey());
-                        if (sWrapperClass == null) return false;
-                        sWrapperClass.setAccessible(true);
-                        sSlots.clear();
-                        sStale.clear();
+                        Field wrapperClassF = singleClassField(entry.getKey());
+                        if (wrapperClassF == null) return false;
+                        wrapperClassF.setAccessible(true);
                         for (Field sf : entry.getValue()) {
                             sf.setAccessible(true);
-                            sSlots.add(sf);
+                        }
+                        synchronized (LOCK) {
+                            sManager = new WeakReference<>(candidate);
+                            sWrapperClass = wrapperClassF;
+                            sSlots.clear();
+                            sStale.clear();
+                            sSlots.addAll(entry.getValue());
                         }
                         return true;
                     }
@@ -413,53 +565,55 @@ final class XiaomiGboardBridge {
         }
     }
 
-    private static synchronized boolean findEventPath(InputMethodService ims) {
+    private static boolean findEventPath(InputMethodService ims) {
         if (ims == null) return false;
         syncImsInstance(ims);
-        ClassLoader cl = ims.getClass().getClassLoader();
-        if (sEventLoader != cl) {
-            sEventLoader = cl;
-            sEventRetryMs = 0L;
-            sFactory = null;
-            sSink = null;
-            sKeyData = null;
-            sManager = null;
-            sWrapperClass = null;
-            sSlots.clear();
-            sStale.clear();
-        }
-        if (sSink != null && sFactory != null && sKeyData != null) return true;
-        long now = SystemClock.uptimeMillis();
-        if (now < sEventRetryMs) return false;
-        sEventRetryMs = now + 3000L;
-        try {
-            for (Class<?> c = ims.getClass(); c != null && c != InputMethodService.class; c = c.getSuperclass()) {
-                for (Method m : c.getDeclaredMethods()) {
-                    if (m.isSynthetic() || m.isBridge()
-                            || m.getReturnType() != void.class
-                            || !Modifier.isPublic(m.getModifiers())
-                            || Modifier.isStatic(m.getModifiers())) {
-                        continue;
-                    }
-                    Class<?>[] pt = m.getParameterTypes();
-                    if (pt.length == 1 && !pt[0].isPrimitive() && !pt[0].isInterface()
-                            && !pt[0].getName().startsWith("android.")
-                            && !pt[0].getName().startsWith("java.")
-                            && matchesEventClass(pt[0])) {
-                        m.setAccessible(true);
-                        sSink = m;
-                        sEventRetryMs = 0L;
-                        return true;
+        synchronized (LOCK) {
+            ClassLoader cl = ims.getClass().getClassLoader();
+            if (sEventLoader != cl) {
+                sEventLoader = cl;
+                sEventRetryMs = 0L;
+                sFactory = null;
+                sSink = null;
+                sKeyData = null;
+                sManager = new WeakReference<>(null);
+                sWrapperClass = null;
+                sSlots.clear();
+                sStale.clear();
+            }
+            if (sSink != null && sFactory != null && sKeyData != null) return true;
+            long now = SystemClock.uptimeMillis();
+            if (now < sEventRetryMs) return false;
+            sEventRetryMs = now + 3000L;
+            try {
+                for (Class<?> c = ims.getClass(); c != null && c != InputMethodService.class; c = c.getSuperclass()) {
+                    for (Method m : c.getDeclaredMethods()) {
+                        if (m.isSynthetic() || m.isBridge()
+                                || m.getReturnType() != void.class
+                                || !Modifier.isPublic(m.getModifiers())
+                                || Modifier.isStatic(m.getModifiers())) {
+                            continue;
+                        }
+                        Class<?>[] pt = m.getParameterTypes();
+                        if (pt.length == 1 && !pt[0].isPrimitive() && !pt[0].isInterface()
+                                && !pt[0].getName().startsWith("android.")
+                                && !pt[0].getName().startsWith("java.")
+                                && matchesEventClassLocked(pt[0])) {
+                            m.setAccessible(true);
+                            sSink = m;
+                            sEventRetryMs = 0L;
+                            return true;
+                        }
                     }
                 }
+            } catch (Throwable t) {
+                Log.w(XiaomiEngineConfig.TAG, "findEventPath", t);
             }
-        } catch (Throwable t) {
-            Log.w(XiaomiEngineConfig.TAG, "findEventPath", t);
+            return false;
         }
-        return false;
     }
 
-    private static boolean matchesEventClass(Class<?> eventCls) {
+    private static boolean matchesEventClassLocked(Class<?> eventCls) {
         for (Method m : eventCls.getDeclaredMethods()) {
             if (m.isSynthetic() || m.isBridge()
                     || !Modifier.isStatic(m.getModifiers())

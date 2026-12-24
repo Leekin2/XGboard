@@ -67,9 +67,9 @@ final class GlassRuntime {
         if (loadAttempted) return !loadFailed;
         synchronized (this) {
             if (loadAttempted) return !loadFailed;
-            loadAttempted = true;
             if (moduleApk == null || moduleApk.isEmpty()) {
                 loadFailed = true;
+                loadAttempted = true;
                 return false;
             }
             try {
@@ -104,13 +104,15 @@ final class GlassRuntime {
                 loadFailed = true;
                 android.util.Log.w(XGboardModule.TAG, "glass.dex lazy load failed", failure);
                 return false;
+            } finally {
+                loadAttempted = true;
             }
         }
     }
 
     void afterConfigureWindow(Window window, boolean fullscreen, boolean candidatesOnly) {
         if (window == null) return;
-        if (fullscreen || candidatesOnly) {
+        if (fullscreen || candidatesOnly || !GlassPrefs.get().getBoolean(Prefs.GLASS, true)) {
             if (isActiveFor(window)) disable(window);
             return;
         }
@@ -121,6 +123,10 @@ final class GlassRuntime {
 
     void onWindowShown(Object service) {
         Window win = windowOf(service);
+        if (!GlassPrefs.get().getBoolean(Prefs.GLASS, true)) {
+            if (win != null && isActiveFor(win)) disable(win);
+            return;
+        }
         if (!ensureLoaded()) return;
         if (win != null) activeWindows.add(win);
         invoke(shown, service);
@@ -150,19 +156,20 @@ final class GlassRuntime {
     /** True if {@code glass.dex} currently holds active state or pending timers for {@code window}. */
     public boolean isActiveFor(Window window) {
         if (window == null || !loadAttempted || loadFailed) return false;
-        if (activeWindows.contains(window)) return true;
         Field sf = statesField;
         if (sf != null) {
             try {
                 Object mapObj = sf.get(null);
                 if (mapObj instanceof Map<?, ?> states) {
                     synchronized (states) {
-                        return states.containsKey(window);
+                        boolean active = states.containsKey(window);
+                        if (!active) activeWindows.remove(window);
+                        return active;
                     }
                 }
             } catch (Throwable ignored) { }
         }
-        return false;
+        return activeWindows.contains(window);
     }
 
     private static Window windowOf(Object serviceOrWindow) {

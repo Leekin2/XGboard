@@ -1,9 +1,12 @@
 package io.github.leekin2.xgboard.xiaomi;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.util.Log;
+import io.github.leekin2.xgboard.DeviceCapabilities;
+import io.github.leekin2.xgboard.GlassPrefs;
 import io.github.leekin2.xgboard.Prefs;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.SoftReference;
@@ -29,15 +32,36 @@ public final class XiaomiEngineConfig {
     public static final int THEME_DARK_COLOR = 0xFF202329;
     public static final int THEME_LIGHT_COLOR = 0xFFF3F5F8;
 
-    private static volatile boolean compactBar = true;
-    private static volatile boolean glassActive = true;
-    private static volatile boolean glassTheme = true;
-    private static volatile boolean barGlass = true;
+    private static final class Flags {
+        final boolean compactBar;
+        final boolean glassActive;
+        final boolean glassTheme;
+        final boolean barGlass;
+
+        Flags(boolean compactBar, boolean glassActive, boolean glassTheme, boolean barGlass) {
+            this.compactBar = compactBar;
+            this.glassActive = glassActive;
+            this.glassTheme = glassTheme;
+            this.barGlass = barGlass;
+        }
+    }
+
+    private static volatile Flags sFlags = new Flags(true, true, true, true);
     private static volatile Boolean explicitNightMode = null;
     private static volatile boolean opaquePopupCoveringBar = false;
     private static volatile int activePanelColor = 0;
     private static volatile IntSupplier clipboardLimitSupplier = () -> Prefs.DEFAULT_CLIPBOARD_LIMIT;
     private static volatile boolean sHiddenApiReady;
+    private static volatile boolean sPrefsWatcherRegistered;
+    private static volatile boolean sSyncedFromLivePrefs;
+
+    private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_LISTENER =
+            (sp, key) -> {
+                if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
+                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)) {
+                    syncFromGlassPrefs();
+                }
+            };
 
     private static final Object MISS = new Object();
     private static final WeakHashMap<Class<?>, SoftReference<ConcurrentHashMap<String, Object>>> FIELD_CACHE =
@@ -58,13 +82,54 @@ public final class XiaomiEngineConfig {
             boolean glassThemeEnabled,
             boolean barGlassEnabled,
             IntSupplier limitSupplier) {
-        compactBar = compactBarEnabled;
-        glassActive = glassEnabled;
-        glassTheme = glassThemeEnabled;
-        barGlass = barGlassEnabled;
+        sFlags = new Flags(compactBarEnabled, glassEnabled, glassThemeEnabled, barGlassEnabled);
+        if (!glassEnabled) {
+            explicitNightMode = null;
+        }
         if (limitSupplier != null) {
             clipboardLimitSupplier = limitSupplier;
         }
+        ensurePrefsWatcher();
+    }
+
+    private static void ensurePrefsWatcher() {
+        if (!sPrefsWatcherRegistered) {
+            synchronized (XiaomiEngineConfig.class) {
+                if (!sPrefsWatcherRegistered) {
+                    try {
+                        GlassPrefs.get().registerOnSharedPreferenceChangeListener(PREFS_LISTENER);
+                        sPrefsWatcherRegistered = true;
+                    } catch (Throwable ignored) { }
+                }
+            }
+        }
+        if (!sSyncedFromLivePrefs && GlassPrefs.isAttached()) {
+            syncFromGlassPrefs();
+        }
+    }
+
+    private static void syncFromGlassPrefs() {
+        if (!GlassPrefs.isAttached()) return;
+        try {
+            SharedPreferences p = GlassPrefs.get();
+            DeviceCapabilities caps = DeviceCapabilities.of(null);
+            boolean compactNow = Prefs.isEffectiveEnabled(p, Prefs.COMPACT_BAR, caps);
+            boolean glassNow = Prefs.isEffectiveEnabled(p, Prefs.GLASS, caps);
+            boolean themeNow = Prefs.isEffectiveEnabled(p, Prefs.GLASS_THEME, caps);
+            boolean barGlassNow = glassNow && Prefs.isEffectiveEnabled(p, Prefs.BAR_GLASS, caps);
+            sFlags = new Flags(compactNow, glassNow, themeNow, barGlassNow);
+            if (!glassNow) {
+                explicitNightMode = null;
+            }
+            sSyncedFromLivePrefs = true;
+        } catch (Throwable ignored) { }
+    }
+
+    private static Flags currentFlags() {
+        if (!sSyncedFromLivePrefs && GlassPrefs.isAttached()) {
+            ensurePrefsWatcher();
+        }
+        return sFlags;
     }
 
     /** Updates the live clipboard history limit provider (0 = unlimited). */
@@ -77,10 +142,13 @@ public final class XiaomiEngineConfig {
     /** Ensures Android hidden API exemptions are registered once per process. */
     public static void ensureHiddenApi() {
         if (sHiddenApiReady) return;
-        sHiddenApiReady = true;
-        try {
-            HiddenApiBypass.addHiddenApiExemptions("L");
-        } catch (Throwable ignored) { }
+        synchronized (XiaomiEngineConfig.class) {
+            if (sHiddenApiReady) return;
+            try {
+                HiddenApiBypass.addHiddenApiExemptions("L");
+                sHiddenApiReady = true;
+            } catch (Throwable ignored) { }
+        }
     }
 
     /** Returns the configured maximum clipboard history item count, or 0 for unlimited. */
@@ -93,29 +161,49 @@ public final class XiaomiEngineConfig {
     }
 
     /**
+     * Atomically synchronizes live glass, bar-glass, night-mode, and opaque-popup state so
+     * bottom bar coloring and popups never see inconsistent intermediate frames.
+     */
+    public static void syncBarState(
+            boolean glassEnabled,
+            boolean glassThemeEnabled,
+            boolean barGlassEnabled,
+            Boolean detectedNight,
+            boolean opaqueCovering) {
+        Flags cur = sFlags;
+        sFlags = new Flags(cur.compactBar, glassEnabled, glassThemeEnabled, glassEnabled && barGlassEnabled);
+        explicitNightMode = glassEnabled ? detectedNight : null;
+        opaquePopupCoveringBar = opaqueCovering;
+        ensurePrefsWatcher();
+    }
+
+    /**
      * Synchronizes live glass and night-mode state so bottom bar coloring and popups
      * never fight the single-piece glass layer.
      */
     public static void syncGlassState(boolean glassEnabled, boolean glassThemeEnabled, boolean isNight) {
-        glassActive = glassEnabled;
-        glassTheme = glassThemeEnabled;
-        explicitNightMode = isNight;
+        Flags cur = sFlags;
+        sFlags = new Flags(cur.compactBar, glassEnabled, glassThemeEnabled, glassEnabled && cur.barGlass);
+        explicitNightMode = glassEnabled ? isNight : null;
+        ensurePrefsWatcher();
     }
 
     public static void setCompactBar(boolean enabled) {
-        compactBar = enabled;
+        Flags cur = sFlags;
+        sFlags = new Flags(enabled, cur.glassActive, cur.glassTheme, cur.barGlass);
     }
 
     public static void setBarGlass(boolean enabled) {
-        barGlass = enabled;
+        Flags cur = sFlags;
+        sFlags = new Flags(cur.compactBar, cur.glassActive, cur.glassTheme, enabled);
     }
 
     public static void notifyBarGlass(boolean enabled) {
-        barGlass = enabled;
+        setBarGlass(enabled);
     }
 
     public static boolean isBarGlassEnabled() {
-        return barGlass;
+        return currentFlags().barGlass;
     }
 
     public static void setNightMode(boolean isNight) {
@@ -144,19 +232,19 @@ public final class XiaomiEngineConfig {
     }
 
     public static boolean isCompactBar() {
-        return compactBar;
+        return currentFlags().compactBar;
     }
 
     public static boolean isGlassActive() {
-        return glassActive;
+        return currentFlags().glassActive;
     }
 
     public static boolean isGlassTheme() {
-        return glassTheme;
+        return currentFlags().glassTheme;
     }
 
     public static boolean isBarGlass() {
-        return barGlass;
+        return currentFlags().barGlass;
     }
 
     public static boolean isNightMode() {
@@ -164,6 +252,12 @@ public final class XiaomiEngineConfig {
     }
 
     public static boolean isNightMode(Context context) {
+        try {
+            Boolean detected = XiaomiHyperMaterial.getDetectedDarkMode();
+            if (detected != null) {
+                return detected;
+            }
+        } catch (Throwable ignored) { }
         Boolean explicit = explicitNightMode;
         if (explicit != null) {
             return explicit;
@@ -188,12 +282,14 @@ public final class XiaomiEngineConfig {
 
     /** Returns true when {@code setBottomColor} must leave the bar background transparent. */
     public static boolean shouldKeepBarTransparent() {
-        return glassActive && barGlass && !opaquePopupCoveringBar;
+        Flags f = currentFlags();
+        return f.glassActive && f.barGlass && !opaquePopupCoveringBar;
     }
 
     /** Returns true when periodic PixelCopy bar sampling should stay disabled. */
     public static boolean shouldDisableColorSampling() {
-        return glassActive && barGlass;
+        Flags f = currentFlags();
+        return f.glassActive && f.barGlass;
     }
 
     /** Returns true when {@code color} has luminance below 0.5 (dark surface). */
@@ -222,8 +318,13 @@ public final class XiaomiEngineConfig {
 
     /** Returns the authoritative theme/panel color using the given context when night mode is implicit. */
     public static int getEffectiveThemeColor(Context context) {
-        boolean night = isNightMode(context);
-        if (glassTheme || (glassActive && barGlass)) {
+        return getEffectiveThemeColor(context, isNightMode(context));
+    }
+
+    /** Returns the authoritative theme/panel color constrained to the resolved {@code night} polarity. */
+    public static int getEffectiveThemeColor(Context context, boolean night) {
+        Flags f = currentFlags();
+        if (f.glassTheme || (f.glassActive && f.barGlass)) {
             return night ? THEME_DARK_COLOR : THEME_LIGHT_COLOR;
         }
         int active = activePanelColor;

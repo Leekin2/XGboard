@@ -24,8 +24,19 @@ final class ClipFixEngine {
         // LSPosed loads and renames it together with XGboard's own code.
         ClassLoader loader = ClipFixEngine.class.getClassLoader();
         XposedModule part = (XposedModule) loader.loadClass(ENTRY).getDeclaredConstructor().newInstance();
-        part.attachFramework(new EngineView(host), () -> { });
+        attachModuleFramework(part, new EngineView(host));
         return new ClipFixEngine(part);
+    }
+
+    private static void attachModuleFramework(XposedModule part, XposedInterface view) throws Exception {
+        try {
+            part.attachFramework(view, () -> { });
+        } catch (NoSuchMethodError api101) {
+            java.lang.reflect.Method legacy =
+                    part.getClass().getMethod("attachFramework", XposedInterface.class);
+            legacy.setAccessible(true);
+            legacy.invoke(part, view);
+        }
     }
 
     /**
@@ -70,8 +81,68 @@ final class ClipFixEngine {
             }
         }
 
+        private boolean isBarOwnerActive() {
+            return KashiBridge.isXiaomiBarInstalled() || KashiBridge.enabled(ownPrefs());
+        }
+
+        private boolean isUnsupportedDevice() {
+            DeviceCapabilities caps = DeviceCapabilities.of(null);
+            if (!caps.supportsXiaomiBottomBar) return true;
+            // Before Application Context is ready on tablets, never let ClipFix reverse-trigger
+            // when KASHI_BAR is explicitly false and phrase paths are absent.
+            if (!caps.fullProbed && caps.isTablet && !isBarOwnerActive()) {
+                return !hasAnyPhraseSystemPath();
+            }
+            return false;
+        }
+
+        private static boolean hasAnyPhraseSystemPath() {
+            String[] paths = {
+                    "/system_ext/priv-app/MiuiPhrase",
+                    "/product/priv-app/MiuiPhrase",
+                    "/system/priv-app/MiuiPhrase",
+                    "/system_ext/app/MiuiPhrase",
+                    "/product/app/MiuiPhrase",
+                    "/mi_ext/product/priv-app/MiuiPhrase"
+            };
+            for (String path : paths) {
+                try {
+                    if (new java.io.File(path).exists()) return true;
+                } catch (Throwable ignored) { }
+            }
+            return false;
+        }
+
+        private boolean shouldBlockClassInitializer(Class<?> origin) {
+            if (origin == null) return false;
+            if (isUnsupportedDevice()) return true;
+            if (!isBarOwnerActive()) return false;
+            String cls = origin.getName();
+            if ("com.miui.inputmethod.InputMethodSwitchPopupView".equals(cls)
+                    || "com.miui.inputmethod.MiuiClipboardManager".equals(cls)
+                    || "com.android.server.clipboard.ClipboardService".equals(cls)
+                    || "com.android.server.am.ActivityManagerService".equals(cls)
+                    || cls.startsWith("android.inputmethodservice.InputMethodServiceInjector")
+                    || cls.startsWith("android.inputmethodservice.InputMethodServiceStubImpl")
+                    || cls.startsWith("com.miui.inputmethod.InputMethodBottomManager")) {
+                return true;
+            }
+            if (("com.miui.inputmethod.InputMethodClipboardAdapter".equals(cls)
+                    || "com.miui.inputmethod.InputMethodClipboardPhrasePopupView".equals(cls))
+                    && !isGroupFilterEnabled()) {
+                return true;
+            }
+            return false;
+        }
+
         private boolean shouldBlockHook(Executable origin) {
-            if (origin == null || !KashiBridge.enabled(ownPrefs())) return false;
+            if (origin == null) return false;
+            if (isUnsupportedDevice()) {
+                // Unsupported device/tablet: never allow secondary bar/clipboard hooks to wake up
+                // just because KASHI_BAR is disabled.
+                return true;
+            }
+            if (!isBarOwnerActive()) return false;
             Class<?> owner = origin.getDeclaringClass();
             if (owner == null) return false;
             String cls = owner.getName();
@@ -91,6 +162,11 @@ final class ClipFixEngine {
                     || cls.startsWith("com.miui.inputmethod.InputMethodBottomManager")) {
                 return true;
             }
+            if ("android.inputmethodservice.InputMethodService".equals(cls)
+                    && ("onCreate".equals(name) || "onWindowShown".equals(name)
+                    || "onWindowHidden".equals(name) || "onFinishInputView".equals(name))) {
+                return true;
+            }
 
             // 4) SystemRelayHook & ClipWriteTraceHook: system_server broadcast/clipboard tracing.
             if ("com.android.server.am.ActivityManagerService".equals(cls)
@@ -99,12 +175,17 @@ final class ClipFixEngine {
             }
             if ("com.android.server.clipboard.ClipboardService".equals(cls)) return true;
 
-            // 5) ClearConfirmTextHook: global TextView.setText hook.
+            // 5) ClearConfirmTextHook: global TextView.setText and Resources.getText/getString hooks.
             if ("android.widget.TextView".equals(cls) && "setText".equals(name)) return true;
+            if ("android.content.res.Resources".equals(cls)
+                    && ("getText".equals(name) || "getString".equals(name))) {
+                return true;
+            }
 
             // 6) CrossDeviceClipboardHook colliding hooks (MAX_CLIP_LIST=20 truncation, pin/clear/image races).
             if ("com.miui.inputmethod.InputMethodClipboardAdapter".equals(cls)) {
-                if ("setClipboardList".equals(name) || "removeClipboardListItem".equals(name)) {
+                if ("setClipboardList".equals(name) || "removeClipboardListItem".equals(name)
+                        || "loadVideoOrImage".equals(name) || "getImageItemMode".equals(name)) {
                     return true;
                 }
                 if (!isGroupFilterEnabled()) {
@@ -157,7 +238,12 @@ final class ClipFixEngine {
             }
             return host.hook(origin);
         }
-        @Override public HookBuilder hookClassInitializer(Class<?> origin) { return host.hookClassInitializer(origin); }
+        @Override public HookBuilder hookClassInitializer(Class<?> origin) {
+            if (shouldBlockClassInitializer(origin)) {
+                return new NoOpHookBuilder(null);
+            }
+            return host.hookClassInitializer(origin);
+        }
         @Override public boolean deoptimize(Executable executable) { return host.deoptimize(executable); }
         @Override public Invoker<?, java.lang.reflect.Method> getInvoker(java.lang.reflect.Method method) { return host.getInvoker(method); }
         @Override public <T> CtorInvoker<T> getInvoker(java.lang.reflect.Constructor<T> constructor) { return host.getInvoker(constructor); }
