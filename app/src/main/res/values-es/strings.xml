@@ -115,6 +115,8 @@
     <string name="s_foldable_split">Amplía los límites de relación de aspecto y ancho para activar el teclado dividido nativo en pantallas internas de plegables</string>
     <string name="t_pinyin_digit">Pinyin: conservar letras al pulsar dígito / ?123</string>
     <string name="s_pinyin_digit">Al pulsar un dígito o tocar ?123 a mitad de Pinyin se escriben las letras originales (x256) en vez del primer candidato; toques de candidatos, espacio, Intro e inglés intactos</string>
+    <string name="t_pinyin_globe">Pinyin: conservar letras al pulsar el globo</string>
+    <string name="s_pinyin_globe">Al tocar la tecla de globo a mitad de Pinyin para cambiar de idioma o teclado se escriben las letras originales en vez de descartarlas o escribir el primer candidato</string>
     <string name="t_swipe_dismiss">Deslizar hacia abajo para cerrar</string>
     <string name="s_swipe_dismiss">Desliza hacia abajo en la barra sobre el teclado para cerrarlo</string>
     <string name="t_shift_delete">Borrar hacia delante con Shift + Borrar</string>

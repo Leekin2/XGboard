@@ -248,6 +248,7 @@ private val T_PIXEL_EXTRAS = Toggle(XG, Prefs.PIXEL_EXTRAS, R.string.t_pixel_ext
 private val T_FOLDABLE_SPLIT = Toggle(XG, Prefs.FOLDABLE_SPLIT, R.string.t_foldable_split, R.string.s_foldable_split, Icons.Rounded.DevicesFold)
 private val T_REMOVE_BOTTOM_CUTOUT = Toggle(XG, Prefs.REMOVE_BOTTOM_CUTOUT, R.string.t_remove_bottom_cutout, R.string.s_remove_bottom_cutout, Icons.Rounded.Fullscreen)
 private val T_PINYIN_DIGIT = Toggle(XG, Prefs.PINYIN_DIGIT_RAW, R.string.t_pinyin_digit, R.string.s_pinyin_digit, Icons.Rounded.Dialpad)
+private val T_PINYIN_GLOBE = Toggle(XG, Prefs.PINYIN_GLOBE_RAW, R.string.t_pinyin_globe, R.string.s_pinyin_globe, Icons.Rounded.Language)
 
 private val SEC_MOTION_ITEMS = listOf(T_SPRING_PRESS, T_TOUCH_GLOW)
 private val SEC_ICONS_LAYOUT_ITEMS = listOf(T_VECTOR_ICONS, T_WT_GRADIENT, T_HIDE_SUB_LABELS, T_RIGHT_TOOLBAR)
@@ -259,7 +260,7 @@ private val SEC_WRITING_ITEMS = listOf(T_AI_WRITING, T_GRAMMAR, T_INLINE, T_TRAN
 private val SEC_VOICE_ITEMS = listOf(T_ADV_VOICE, T_RAMBLER, T_RAMBLER_VERBATIM, T_BT_MIC)
 private val SEC_EMOJI_ITEMS = listOf(T_EMOJI_KITCHEN, T_EMOJI_EXTRAS)
 private val SEC_GESTURES_ITEMS = listOf(T_SWIPE_DISMISS, T_SHIFT_DELETE, T_TRACKPAD)
-private val SEC_MORE_GBOARD_ITEMS = listOf(T_HAPTICS, T_KEY_SHAPE, T_CLOSE_SUGGESTIONS, T_PIXEL_EXTRAS, T_FOLDABLE_SPLIT, T_REMOVE_BOTTOM_CUTOUT, T_PINYIN_DIGIT)
+private val SEC_MORE_GBOARD_ITEMS = listOf(T_HAPTICS, T_KEY_SHAPE, T_CLOSE_SUGGESTIONS, T_PIXEL_EXTRAS, T_FOLDABLE_SPLIT, T_REMOVE_BOTTOM_CUTOUT, T_PINYIN_DIGIT, T_PINYIN_GLOBE)
 
 private val CLIPBOARD_LIMITS = listOf(20, 30, 50, 100, 200, 0)
 

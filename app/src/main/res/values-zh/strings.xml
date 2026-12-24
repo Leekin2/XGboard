@@ -115,6 +115,8 @@
     <string name="s_foldable_split">放宽 Gboard 折叠屏宽高比与宽度阈值，让非近方形内屏折叠机（如宽屏/长屏折叠）自动识别并启用原生分体键盘</string>
     <string name="t_pinyin_digit">拼音切数字原样上屏</string>
     <string name="s_pinyin_digit">拼音打一半直接按数字或点 ?123 切数字面板时，原样上屏原始字母（如 x256），不再按首候选汉字上屏；点选候选词、空格、回车与英文输入不受影响</string>
+    <string name="t_pinyin_globe">拼音点地球键原样上屏</string>
+    <string name="s_pinyin_globe">拼音打一半点地球键切换语言或输入法时，直接原样上屏原始字母，不再丢失或按首候选汉字上屏</string>
     <string name="t_swipe_dismiss">下滑收起键盘</string>
     <string name="s_swipe_dismiss">在键盘上方的工具栏向下滑动即可收起键盘</string>
     <string name="t_shift_delete">Shift + 删除 向后删除</string>

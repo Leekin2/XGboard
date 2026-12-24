@@ -115,6 +115,8 @@
     <string name="s_foldable_split">Gboard\'un katlanabilir en-boy ve genişlik sınırlarını gevşeterek iç ekranda yerleşik bölünmüş düzeni açar</string>
     <string name="t_pinyin_digit">Pinyin: rakam / ?123 basınca harfleri koru</string>
     <string name="s_pinyin_digit">Pinyin ortasında rakam veya ?123 basmak ilk aday yerine ham harfleri (x256) yazar; aday dokunuşları, boşluk, Enter ve İngilizce giriş etkilenmez</string>
+    <string name="t_pinyin_globe">Pinyin: dünya tuşunda harfleri koru</string>
+    <string name="s_pinyin_globe">Pinyin ortasında dil veya klavye değiştirmek için dünya tuşuna basınca ham harfleri yazar</string>
     <string name="t_swipe_dismiss">Aşağı kaydırarak kapat</string>
     <string name="s_swipe_dismiss">Klavyenin üstündeki araç çubuğundan aşağı kaydırınca klavye kapanır</string>
     <string name="t_shift_delete">Shift + Sil ile ileri sil</string>

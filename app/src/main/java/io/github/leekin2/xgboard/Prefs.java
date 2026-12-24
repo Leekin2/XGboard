@@ -41,6 +41,8 @@ public final class Prefs {
     public static final int MAX_BOTTOM_PADDING = 48;
     /** Chinese Pinyin: keep raw letters when pressing a digit or switching to ?123. */
     public static final String PINYIN_DIGIT_RAW = "xgboard_pinyin_digit_raw";
+    /** Chinese Pinyin: commit raw letters when tapping the globe key to switch language or IME. */
+    public static final String PINYIN_GLOBE_RAW = "xgboard_pinyin_globe_raw";
     /** Maximum clipboard history items (0 = unlimited). */
     public static final String CLIPBOARD_LIMIT = "pref_clipboard_limit";
     public static final int DEFAULT_CLIPBOARD_LIMIT = 30;
