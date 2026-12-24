@@ -1,3 +1,17 @@
+# XGboard 1.3.1
+
+1.3 üzerine küçük bir güncelleme: katlanabilir telefonlar için isteğe bağlı bir ayar eklendi. Gerisi 1.3 ile aynı.
+
+## Yenilikler
+- **Katlanabilir bölünmüş klavye:** Bazı geniş veya uzun katlanabilir telefonlarda Gboard, iç ekranda bölünmüş klavyeyi açmıyordu. Yeni ayar bunu açar, dış ekranda klavye normal kalır. Kapalı gelir: *Diğer Gboard ayarları > Katlanabilir bölünmüş klavye*.
+
+## Test durumu
+- Android 17 emülatöründe, katlanabilir ekran boyutlarıyla ve Gboard 17.2.2 ile denendi: iç ekranda klavye bölünüyor, dış ekranda normal kalıyor; ayar kapalıyken bir şey değişmiyor.
+- Gerçek bir katlanabilir telefonda henüz denenmedi.
+- Ayar açıkken 7-8 inçlik küçük tabletlerde de klavye bölünebilir.
+
+---
+
 # XGboard 1.3
 
 **Kodlar A'dan Z'ye tarandı:** Bu sürüm için modülün bütün kaynak kodu dosya dosya, baştan sona incelendi ve bulunan hatalar düzeltildi.

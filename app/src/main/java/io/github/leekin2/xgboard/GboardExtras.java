@@ -68,6 +68,7 @@ final class GboardExtras {
         shiftHeld = false;
         globeCommittedAt = 0L;
         clearTypedLetters();
+        clearGlobeComposingState();
     }
 
     private Context resolveContext() {
@@ -211,6 +212,14 @@ final class GboardExtras {
                 flags.put("enable_one_handed_dialog", Boolean.TRUE);
             }
         }
+        if (on(Prefs.FOLDABLE_SPLIT, caps)) {
+            // Gboard's DeviceModeModule rejects foldables whose unfolded aspect ratio exceeds 1.34
+            // (e.g. wide/tall foldables at ~1.41-1.60), falling back to phone mode without split layout.
+            flags.put("foldable_aspect_ratio_max", 1.65d);
+            // Lower the default 600dp split input area minimum so 540-610dp inner screens do not trip
+            // split_keyboard_not_enough_space once side padding is accounted for.
+            flags.put("split_keyboard_default_input_area_width_dp", 540L);
+        }
         String stamp = cacheStamp(app);
         try (DexKitHolder dexkit = new DexKitHolder(app.sourceDir)) {
             if (!flags.isEmpty()) {
@@ -337,11 +346,19 @@ final class GboardExtras {
             if (!(result instanceof Long)) return result;
             // Haptics: Gboard keeps intensity control off by asking for an impossible SDK (1024).
             if ("vibration_effect_min_sdk".equals(key)) return Long.valueOf(1024L).equals(result) ? forced : result;
+            // Foldable split: only lower a stricter minimum width, keeping any looser remote value.
+            if ("split_keyboard_default_input_area_width_dp".equals(key)) {
+                return ((Long) result) > ((Long) forced) ? forced : result;
+            }
             return forced;
         }
         if (forced instanceof Double) {
             // Writing tools: the output-language filter drops Turkish results; turn it off.
             if ("writing_tools_language_similarity_threshold".equals(key)) return result instanceof Double ? forced : result;
+            // Foldable split: only raise a stricter aspect ratio cap, keeping any looser remote value.
+            if ("foldable_aspect_ratio_max".equals(key)) {
+                return result instanceof Double d && d < (Double) forced ? forced : result;
+            }
             // Next-word threshold: only relax a stricter threshold, keeping any looser remote value.
             return result instanceof Double d && d > (Double) forced ? forced : result;
         }
@@ -1723,8 +1740,12 @@ final class GboardExtras {
     private static final int KEYCODE_CANDIDATE_SELECT = -10002;
     private static final int KEYCODE_READING_TEXT_SELECT = -10003;
 
-    private final StringBuilder typedLetters = new StringBuilder();
-    private volatile long typedLettersAt;
+    private final PinyinGlobeRewrite.RawLetterBuffer typedLetters = new PinyinGlobeRewrite.RawLetterBuffer();
+    private volatile boolean pinyinGlobeDisabled;
+    private volatile boolean globeCjkComposing;
+    private volatile boolean globePinyinSepComposing;
+    private volatile boolean globeNonPinyinComposing;
+    private volatile String globeComposingRaw;
     private volatile Object lastKeyEventObj;
     private volatile long lastKeyEventAt;
     private final ThreadLocal<Boolean> selfCommitting = ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -1732,11 +1753,12 @@ final class GboardExtras {
     /**
      * Tracks uncommitted Pinyin letters and commits them directly on globe / language / IME switch
      * so Gboard does not discard the composing buffer or auto-commit the first CJK candidate.
-     * Logs carry lengths only, never typed text.
+     * Ignores IME_COMMIT_TEXT (-10216) and SHOW_SYSTEM_IME_PICKER (-10022), and only commits
+     * during an active Pinyin composition. Logs carry lengths only, never typed text.
      */
     private void noteGlobeSwitchEvent(Object event, Object imeObj) {
         EventShape s = shape;
-        if (s == null || event == null || event.getClass() != s.type) return;
+        if (pinyinGlobeDisabled || s == null || event == null || event.getClass() != s.type) return;
         long nowEv = android.os.SystemClock.uptimeMillis();
         if (event == lastKeyEventObj && nowEv - lastKeyEventAt < 8L) return;
         lastKeyEventObj = event;
@@ -1753,14 +1775,7 @@ final class GboardExtras {
                 Object entry = Array.get(data, i);
                 if (entry == null) continue;
                 int code = s.code.getInt(entry);
-                Object payload = s.payload.get(entry);
-                if (payload instanceof CharSequence cs && cs.length() == 1) {
-                    char ch = cs.charAt(0);
-                    if (isPress && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) {
-                        appendTypedLetter(ch);
-                        return;
-                    }
-                }
+                if (PinyinGlobeRewrite.isIgnoredKeycode(code)) continue;
                 if (isLanguageSwitch(code)) {
                     if (imeObj instanceof InputMethodService ims) {
                         commitRawOnGlobeSwitch(ims);
@@ -1774,7 +1789,20 @@ final class GboardExtras {
                 if (code == KeyEvent.KEYCODE_SPACE || code == KeyEvent.KEYCODE_ENTER
                         || code == KEYCODE_CANDIDATE_SELECT || code == KEYCODE_READING_TEXT_SELECT) {
                     clearTypedLetters();
+                    clearGlobeComposingState();
                     return;
+                }
+                Object payload = s.payload.get(entry);
+                if (payload instanceof CharSequence cs && cs.length() == 1) {
+                    char ch = cs.charAt(0);
+                    if (isPress) {
+                        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+                            appendTypedLetter(ch);
+                        } else {
+                            typedLetters.invalidate();
+                        }
+                        return;
+                    }
                 }
                 if (isPress && payload == null) {
                     char letter = extractAsciiLetterFromCode(code);
@@ -1785,7 +1813,9 @@ final class GboardExtras {
                 }
             }
         } catch (Throwable failure) {
-            shape = null;
+            pinyinGlobeDisabled = true;
+            clearTypedLetters();
+            clearGlobeComposingState();
             module.error("globe trigger disabled", failure);
         }
     }
@@ -1795,41 +1825,41 @@ final class GboardExtras {
     }
 
     private void appendTypedLetter(char c) {
-        long now = android.os.SystemClock.uptimeMillis();
-        synchronized (typedLetters) {
-            if (typedLetters.length() > 0 && now - typedLettersAt > 10_000L) {
-                typedLetters.setLength(0);
-            }
-            if (typedLetters.length() < 32) {
-                typedLetters.append(c);
-            }
-            typedLettersAt = now;
-        }
+        typedLetters.append(c, android.os.SystemClock.uptimeMillis());
     }
 
     private void popTypedLetter() {
-        synchronized (typedLetters) {
-            if (typedLetters.length() > 0) {
-                typedLetters.setLength(typedLetters.length() - 1);
-                typedLettersAt = android.os.SystemClock.uptimeMillis();
-            }
-        }
+        typedLetters.pop(android.os.SystemClock.uptimeMillis());
     }
 
     private String currentTypedLetters() {
-        long now = android.os.SystemClock.uptimeMillis();
-        synchronized (typedLetters) {
-            if (typedLetters.length() == 0 || now - typedLettersAt > 10_000L) {
-                typedLetters.setLength(0);
-                return null;
-            }
-            return typedLetters.toString();
-        }
+        return typedLetters.snapshot(android.os.SystemClock.uptimeMillis());
     }
 
     private void clearTypedLetters() {
-        synchronized (typedLetters) {
-            typedLetters.setLength(0);
+        typedLetters.clear();
+    }
+
+    private void clearGlobeComposingState() {
+        globeCjkComposing = false;
+        globePinyinSepComposing = false;
+        globeNonPinyinComposing = false;
+        globeComposingRaw = null;
+    }
+
+    private static boolean isChineseSubtype(InputMethodService ime) {
+        if (ime == null) return false;
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) ime.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) return false;
+            android.view.inputmethod.InputMethodSubtype sub = imm.getCurrentInputMethodSubtype();
+            if (sub == null) return false;
+            String tag = sub.getLanguageTag();
+            if (tag == null || tag.isEmpty()) tag = sub.getLocale();
+            return PinyinGlobeRewrite.isChineseLanguageTag(tag);
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -1838,12 +1868,17 @@ final class GboardExtras {
     }
 
     private void commitRawOnGlobeSwitch(InputMethodService ime) {
-        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW, null)) return;
+        if (pinyinGlobeDisabled || ime == null || !on(Prefs.PINYIN_GLOBE_RAW, null)) return;
         android.view.inputmethod.InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null) return;
-        String raw = currentTypedLetters();
-        if (raw == null || raw.isEmpty()) return;
+        String raw = globeComposingRaw != null ? globeComposingRaw : currentTypedLetters();
+        if (!PinyinGlobeRewrite.isActivePinyinComposition(
+                globeCjkComposing, globePinyinSepComposing, globeNonPinyinComposing,
+                isChineseSubtype(ime), raw)) {
+            return;
+        }
         clearTypedLetters();
+        clearGlobeComposingState();
         globeCommittedAt = android.os.SystemClock.uptimeMillis();
         selfCommitting.set(Boolean.TRUE);
         try {
@@ -1886,7 +1921,45 @@ final class GboardExtras {
             for (Method m : funnel.getDeclaredMethods()) {
                 String n = m.getName();
                 Class<?>[] p = m.getParameterTypes();
-                if ("commitText".equals(n) && p.length >= 1 && CharSequence.class.isAssignableFrom(p[0])) {
+                if ("setComposingText".equals(n) && p.length >= 1
+                        && CharSequence.class.isAssignableFrom(p[0])) {
+                    module.hook(m, chain -> {
+                        if (Boolean.TRUE.equals(selfCommitting.get())) return chain.proceed();
+                        if (chain.getArg(0) instanceof CharSequence text) {
+                            String s = text.toString();
+                            if (s.isEmpty()) {
+                                clearGlobeComposingState();
+                                clearTypedLetters();
+                            } else if (PinyinGlobeRewrite.isCjkIdeographs(s)) {
+                                globeCjkComposing = true;
+                                globePinyinSepComposing = false;
+                                globeNonPinyinComposing = false;
+                                globeComposingRaw = null;
+                            } else if (PinyinGlobeRewrite.isPinyinWithSeparator(s)) {
+                                String stripped = PinyinGlobeRewrite.stripPinyinSeparators(s);
+                                String typed = currentTypedLetters();
+                                if (stripped != null && typed != null && stripped.equalsIgnoreCase(typed)) {
+                                    globeCjkComposing = false;
+                                    globePinyinSepComposing = true;
+                                    globeNonPinyinComposing = false;
+                                    globeComposingRaw = stripped;
+                                } else {
+                                    globeCjkComposing = false;
+                                    globePinyinSepComposing = false;
+                                    globeNonPinyinComposing = true;
+                                    globeComposingRaw = null;
+                                }
+                            } else {
+                                globeCjkComposing = false;
+                                globePinyinSepComposing = false;
+                                globeNonPinyinComposing = true;
+                                globeComposingRaw = null;
+                            }
+                        }
+                        return chain.proceed();
+                    });
+                } else if ("commitText".equals(n) && p.length >= 1
+                        && CharSequence.class.isAssignableFrom(p[0])) {
                     module.hook(m, chain -> {
                         if (Boolean.TRUE.equals(selfCommitting.get())) return chain.proceed();
                         if (chain.getArg(0) instanceof CharSequence text
@@ -1897,6 +1970,7 @@ final class GboardExtras {
                             return Boolean.TRUE;
                         }
                         clearTypedLetters();
+                        clearGlobeComposingState();
                         return chain.proceed();
                     });
                 } else if (("finishComposingText".equals(n) && p.length == 0)
@@ -1904,6 +1978,7 @@ final class GboardExtras {
                         || ("setComposingRegion".equals(n) && p.length >= 2)) {
                     module.hook(m, chain -> {
                         clearTypedLetters();
+                        clearGlobeComposingState();
                         return chain.proceed();
                     });
                 }

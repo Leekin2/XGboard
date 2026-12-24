@@ -109,6 +109,8 @@
     <string name="s_translate_unlimit">Elimina el límite de caracteres en el cuadro de traducción de Gboard</string>
     <string name="t_pixel_extras">Ajustes extra del teclado Pixel</string>
     <string name="s_pixel_extras">Idiomas y números mezclados, espacios de puntuación, barra superior y orden de idiomas</string>
+    <string name="t_foldable_split">Teclado dividido en plegables</string>
+    <string name="s_foldable_split">Amplía los límites de relación de aspecto y ancho para activar el teclado dividido nativo en pantallas internas de plegables</string>
     <string name="t_pinyin_globe">Pinyin: conservar letras al pulsar el globo</string>
     <string name="s_pinyin_globe">Al tocar la tecla de globo a mitad de Pinyin para cambiar de idioma o teclado se escriben las letras originales en vez de descartarlas o escribir el primer candidato</string>
     <string name="t_swipe_dismiss">Deslizar hacia abajo para cerrar</string>
