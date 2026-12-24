@@ -5,11 +5,15 @@ import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
+import android.graphics.Rect;
 import android.inputmethodservice.InputMethodService;
+import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.view.inputmethod.EditorInfo;
 import android.widget.TextView;
 import dev.jason.gboardpatches.extension.flagsettings.GboardFlagRuntimeContext;
@@ -40,6 +44,7 @@ final class GboardExtras {
     private final XGboardModule module;
     private final SharedPreferences prefs;
     private volatile WeakReference<InputMethodService> activeIme = new WeakReference<>(null);
+    private volatile boolean setAdaptErrorLogged;
 
     GboardExtras(XGboardModule module, SharedPreferences prefs) {
         this.module = module;
@@ -65,13 +70,25 @@ final class GboardExtras {
         clearTypedLetters();
     }
 
-    private boolean on(String key) {
-        return on(key, false);
+    private Context resolveContext() {
+        InputMethodService ime = activeIme.get();
+        if (ime != null) return ime;
+        Context runtime = GboardFlagRuntimeContext.resolveContext();
+        if (runtime != null) return runtime;
+        try {
+            Object app = Class.forName("android.app.ActivityThread")
+                    .getMethod("currentApplication").invoke(null);
+            if (app instanceof Context ctx) return ctx;
+        } catch (Throwable ignored) { }
+        return null;
     }
 
-    private boolean on(String key, boolean fallback) {
-        SharedPreferences p = livePrefs();
-        try { return p == null ? fallback : p.getBoolean(key, fallback); } catch (Throwable t) { return fallback; }
+    private DeviceCapabilities capabilities() {
+        return DeviceCapabilities.of(resolveContext());
+    }
+
+    private boolean on(String key, DeviceCapabilities caps) {
+        return Prefs.isEffectiveEnabled(livePrefs(), key, caps);
     }
 
     private static boolean hasSplit(ApplicationInfo app, String split) {
@@ -84,9 +101,10 @@ final class GboardExtras {
 
     void install(ClassLoader loader, ApplicationInfo app) {
         if (loader == null || app == null || app.sourceDir == null) return;
+        DeviceCapabilities caps = capabilities();
         Map<String, Object> flags = new HashMap<>();
-        if (on(Prefs.GRAMMAR)) flags.put("enable_grammar_checker", Boolean.TRUE);
-        if (on(Prefs.INLINE)) {
+        if (on(Prefs.GRAMMAR, caps)) flags.put("enable_grammar_checker", Boolean.TRUE);
+        if (on(Prefs.INLINE, caps)) {
             // Smart Compose needs the decoder half too, and the remote next-word threshold: with
             // the APK default every multiword completion is dropped before it reaches the keyboard.
             flags.put("enable_inline_suggestions_on_client_side", Boolean.TRUE);
@@ -96,15 +114,18 @@ final class GboardExtras {
             flags.put("enable_inline_suggestions_with_ac_from_crank_cifg", Boolean.TRUE);
             flags.put("nwp_local_one_step_threshold", -1.25d);
         }
-        if (on(Prefs.KEY_SHAPE)) flags.put("more_pill_keys", Boolean.TRUE);
-        if (on(Prefs.TRACKPAD)) {
+        if (on(Prefs.KEY_SHAPE, caps)) flags.put("more_pill_keys", Boolean.TRUE);
+        if (on(Prefs.TRACKPAD, caps)) {
             flags.put("free_cursor", Boolean.TRUE);
             flags.put("free_cursor_lock_mode", Boolean.TRUE);
         }
-        if (on(Prefs.CLOSE_SUGGESTIONS)) flags.put("enable_close_proactive_suggestions_access_point", Boolean.TRUE);
-        if (on(Prefs.BT_MIC)) flags.put("enable_use_bluetooth_setting", Boolean.TRUE);
-        if (on(Prefs.HAPTICS)) flags.put("vibration_effect_min_sdk", 30L);
-        boolean aiWriting = on(Prefs.AI_WRITING, true);
+        if (on(Prefs.CLOSE_SUGGESTIONS, caps)) flags.put("enable_close_proactive_suggestions_access_point", Boolean.TRUE);
+        if (on(Prefs.BT_MIC, caps)) flags.put("enable_use_bluetooth_setting", Boolean.TRUE);
+        boolean hapticsOn = caps.fullProbed
+                ? on(Prefs.HAPTICS, caps)
+                : (livePrefs() != null && livePrefs().getBoolean(Prefs.HAPTICS, false));
+        if (hapticsOn) flags.put("vibration_effect_min_sdk", 30L);
+        boolean aiWriting = on(Prefs.AI_WRITING, caps);
         if (aiWriting) {
             // Pixel's AI writing tools (proofread, rephrase, tones) through Gboard's own server,
             // which works without on-device Gemini Nano, for every keyboard language.
@@ -125,7 +146,8 @@ final class GboardExtras {
             flags.put("writing_helper_supported_language_tags", "*");
             flags.put("llm_pc_supported_language_tags", "*");
         }
-        if (on(Prefs.ADV_VOICE, true)) {
+        boolean advVoice = on(Prefs.ADV_VOICE, caps);
+        if (advVoice) {
             // Pixel's advanced voice typing: automatic punctuation, voice editing, long dictation.
             for (String f : new String[] {"enable_nga", "enable_advanced_features_in_consolidated_sd_stack",
                     "enable_dictation_feature_split_install",
@@ -139,7 +161,7 @@ final class GboardExtras {
                 flags.put("handle_fallback_inside_sd_stack", Boolean.FALSE);
             }
         }
-        if (on(Prefs.RAMBLER, true)) {
+        if (on(Prefs.RAMBLER, caps)) {
             // Natural voice dictation (Rambler): keep only safe flags; omit
             // enable_hide_rambler_al_idling_state and filter_rambler_contributed_input_view_session
             // which leave keyboard root invisible with only the bottom bar stuck on screen.
@@ -155,17 +177,17 @@ final class GboardExtras {
             // Keep Rambler's own toolbar enabled so accessory/listening mode renders visibly on 18.8.4+.
             flags.put("enable_rambler_al_toolbar", Boolean.TRUE);
             flags.put("agentic_dictation_enable_proactive_parallel_asr", Boolean.FALSE);
-            if (on(Prefs.RAMBLER_VERBATIM)) {
+            if (on(Prefs.RAMBLER_VERBATIM, caps)) {
                 flags.put("jetson_lite_skip_cleanup_byte_threshold", Long.MAX_VALUE);
             }
         }
-        if (on(Prefs.EMOJI_KITCHEN, true)) {
+        if (on(Prefs.EMOJI_KITCHEN, caps)) {
             flags.put("enable_transition_between_emoji_and_emoji_kitchen_browse", Boolean.TRUE);
             flags.put("enable_play_emoji_kitchen_mix_animation", Boolean.TRUE);
             flags.put("emoji_kitchen_sticker_share_confirmation_app_restriction", "*");
             flags.put("supported_languages_for_emoji_kitchen_search_in_browse", "*");
         }
-        if (on(Prefs.EMOJI_EXTRAS)) {
+        if (on(Prefs.EMOJI_EXTRAS, caps)) {
             for (String f : new String[] {"enable_semantic_emoji", "enable_emoji_group_candidate_ui",
                     "enable_handle_emoji_for_expression_candidates", "enable_emoji_mistap",
                     "concept_prediction_sample_emoji_by_popularity", "emotion_model_enabled",
@@ -176,14 +198,17 @@ final class GboardExtras {
             flags.put("fast_access_bar_enabled_keyboard_types",
                     "prime,digit,symbol,alphabet,tri_state_digit,clipboard,text_editing");
         }
-        if (on(Prefs.PIXEL_EXTRAS)) {
+        if (on(Prefs.PIXEL_EXTRAS, caps)) {
             for (String f : new String[] {"allow_mixed_language_and_digits",
                     "enable_punctuation_spacing_normalization", "enable_personalize_top_bar",
                     "enable_language_order_menu", "enable_adaptive_language_switching_cost",
-                    "enable_one_handed_dialog", "enable_contextual_gif_search_query_suggestion",
+                    "enable_contextual_gif_search_query_suggestion",
                     "enable_proactive_gif_categories_with_icon", "enable_text_conversion",
                     "enable_neural_otf_rescoring"}) {
                 flags.put(f, Boolean.TRUE);
+            }
+            if (caps.supportsOneHandedDialog) {
+                flags.put("enable_one_handed_dialog", Boolean.TRUE);
             }
         }
         String stamp = cacheStamp(app);
@@ -202,7 +227,7 @@ final class GboardExtras {
                     module.error("writing tools entrance unavailable", failure);
                 }
             }
-            if (on(Prefs.ADV_VOICE, true)) {
+            if (advVoice) {
                 if (!hasSplit(app, "dictation_feature_split")) {
                     try {
                         hookDictationSplitNow(loader, app, stamp, dexkit);
@@ -217,7 +242,7 @@ final class GboardExtras {
                 }
             }
         }
-        if (on(Prefs.TRACKPAD)) {
+        if (on(Prefs.TRACKPAD, caps)) {
             try {
                 hookScrubPreference();
             } catch (Throwable failure) {
@@ -229,7 +254,7 @@ final class GboardExtras {
         } catch (Throwable failure) {
             module.error("bottom padding unavailable", failure);
         }
-        if (on(Prefs.SWIPE_DISMISS)) {
+        if (on(Prefs.SWIPE_DISMISS, caps)) {
             try {
                 hookSwipeDismiss(loader);
                 module.info("swipe dismiss ready");
@@ -237,7 +262,7 @@ final class GboardExtras {
                 module.error("swipe dismiss unavailable", failure);
             }
         }
-        if (on(Prefs.TRANSLATE_UNLIMIT)) {
+        if (on(Prefs.TRANSLATE_UNLIMIT, caps)) {
             try {
                 hookTranslateLimit();
                 module.info("translate limit removed");
@@ -245,16 +270,16 @@ final class GboardExtras {
                 module.error("translate limit hook unavailable", failure);
             }
         }
-        if (on(Prefs.SHIFT_DELETE) || on(Prefs.PINYIN_GLOBE_RAW)) {
+        if (on(Prefs.SHIFT_DELETE, caps) || on(Prefs.PINYIN_GLOBE_RAW, caps)) {
             try {
-                hookInputEvents(loader);
-                if (on(Prefs.SHIFT_DELETE)) module.info("shift delete ready");
-                if (on(Prefs.PINYIN_GLOBE_RAW)) module.info("pinyin globe ready");
+                hookInputEvents(loader, caps);
+                if (on(Prefs.SHIFT_DELETE, caps)) module.info("shift delete ready");
+                if (on(Prefs.PINYIN_GLOBE_RAW, caps)) module.info("pinyin globe ready");
             } catch (Throwable failure) {
                 module.error("input events unavailable", failure);
             }
         }
-        if (on(Prefs.PINYIN_GLOBE_RAW)) {
+        if (on(Prefs.PINYIN_GLOBE_RAW, caps)) {
             try {
                 hookPinyinGlobeRaw(loader);
             } catch (Throwable failure) {
@@ -292,7 +317,14 @@ final class GboardExtras {
             if (result == null) return null;
             Object key = nameField.get(chain.getThisObject());
             Object forced = key == null ? null : overrides.get(key);
-            return forced == null ? result : forcedValue((String) key, result, forced);
+            if (forced == null) return result;
+            if ("vibration_effect_min_sdk".equals(key) && !capabilities().supportsHaptics) {
+                return result;
+            }
+            if ("enable_one_handed_dialog".equals(key) && !capabilities().supportsOneHandedDialog) {
+                return result;
+            }
+            return forcedValue((String) key, result, forced);
         });
         module.info("hidden flags ready: " + overrides.keySet() + " via "
                 + getter.getDeclaringClass().getName() + "." + getter.getName());
@@ -404,8 +436,8 @@ final class GboardExtras {
         Method found = null;
         for (Class<?> cls : classes) {
             for (Method m : cls.getDeclaredMethods()) {
-                if (Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
-                        && m.getReturnType() == int.class) {
+                if (Modifier.isStatic(m.getModifiers()) && !m.isSynthetic() && !m.isBridge()
+                        && m.getParameterCount() == 0 && m.getReturnType() == int.class) {
                     if (found != null) {
                         throw new IllegalStateException("writing tools reader is ambiguous: " + found + ", " + m);
                     }
@@ -459,6 +491,10 @@ final class GboardExtras {
                         Object wrapped = adaptSetFieldType(target.locales.getType(), wider);
                         if (wrapped != null) {
                             target.locales.set(self, wrapped);
+                        } else if (!setAdaptErrorLogged) {
+                            setAdaptErrorLogged = true;
+                            module.error("turkish dictation set adapt failed",
+                                    new IllegalStateException("unsupported set type: " + target.locales.getType().getName()));
                         }
                     }
                 }
@@ -510,7 +546,30 @@ final class GboardExtras {
             Object copied = copyOf.invoke(null, set);
             if (fieldType.isInstance(copied)) return copied;
         } catch (Throwable ignored) { }
+        Method factory = findUniqueSetFactory(fieldType, java.util.Collection.class);
+        if (factory == null) {
+            factory = findUniqueSetFactory(fieldType, Iterable.class);
+        }
+        if (factory != null) {
+            try {
+                factory.setAccessible(true);
+                Object copied = factory.invoke(null, set);
+                if (fieldType.isInstance(copied)) return copied;
+            } catch (Throwable ignored) { }
+        }
         return null;
+    }
+
+    private static Method findUniqueSetFactory(Class<?> fieldType, Class<?> paramType) {
+        Method found = null;
+        for (Method m : fieldType.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers()) || m.isSynthetic() || m.isBridge()) continue;
+            if (m.getParameterCount() != 1 || m.getParameterTypes()[0] != paramType) continue;
+            if (!fieldType.isAssignableFrom(m.getReturnType())) continue;
+            if (found != null) return null;
+            found = m;
+        }
+        return found;
     }
 
     private static TurkishDictationTarget turkishDictationTarget(ClassLoader loader, ApplicationInfo app,
@@ -590,7 +649,9 @@ final class GboardExtras {
                 "com/google/android/libraries/inputmethod/voice/smartdictation/service/keyboardstate/LimitedFeaturesEligibilityChecker",
                 "en-US"))) {
             for (Method m : cls.getDeclaredMethods()) {
-                if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == java.util.Locale.class
+                int mods = m.getModifiers();
+                if (!m.isSynthetic() && !m.isBridge() && !Modifier.isAbstract(mods)
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0] == java.util.Locale.class
                         && m.getReturnType() == boolean.class) {
                     if (engine != null) throw new IllegalStateException("turkish dictation engine check is ambiguous");
                     engine = m;
@@ -622,6 +683,7 @@ final class GboardExtras {
     private static Method findSbgAvailabilityMethod(Class<?> sbg, String expectedName) {
         Method found = null;
         for (Method m : sbg.getDeclaredMethods()) {
+            if (m.isSynthetic() || m.isBridge()) continue;
             if (expectedName != null && !m.getName().equals(expectedName)) continue;
             Class<?>[] p = m.getParameterTypes();
             if (Modifier.isStatic(m.getModifiers()) && p.length == 2 && p[1] == String.class
@@ -684,22 +746,17 @@ final class GboardExtras {
                 try {
                     Object b = target.makeBuilder.newInstance();
                     target.addModule.invoke(b, "dictation_feature_split");
-                    Object result = target.startInstall.invoke(chain.getThisObject(), target.makeRequest.newInstance(b));
+                    target.startInstall.invoke(chain.getThisObject(), target.makeRequest.newInstance(b));
                     module.info("dictation module install started now");
                     List<Object> others = new java.util.ArrayList<>();
                     for (Object item : requested) {
                         if (!"dictation_feature_split".equals(item)) others.add(item);
                     }
                     if (!others.isEmpty()) {
-                        try {
-                            Object[] args = chain.getArgs().toArray();
-                            args[0] = others;
-                            chain.proceed(args);
-                        } catch (Throwable forwardFailure) {
-                            module.error("deferred split forward failed", forwardFailure);
-                        }
+                        Object[] args = chain.getArgs().toArray();
+                        args[0] = others;
+                        return chain.proceed(args);
                     }
-                    return result;
                 } catch (Throwable failure) {
                     module.error("immediate dictation install failed", failure);
                 }
@@ -974,7 +1031,7 @@ final class GboardExtras {
             if (m.getParameterCount() != 0 || Modifier.isStatic(m.getModifiers())
                     || m.isSynthetic() || m.isBridge()) continue;
             if (m.equals(found)) continue;
-            if (found != null && !found.getDeclaringClass().equals(m.getDeclaringClass())) {
+            if (found != null) {
                 throw new IllegalStateException("flag getter is ambiguous: " + found + ", " + m);
             }
             found = m;
@@ -1045,7 +1102,9 @@ final class GboardExtras {
     // ---------------------------------------------------------------- bottom padding
 
     // Use a non-app package byte (0x6e) so tag keys never collide with Gboard's 0x7f R.id table.
-    private static final int BASE_PADDING = 0x6e0b5a01, LAST_PADDING = 0x6e0b5a02, WATCHED = 0x6e0b5a03;
+    private static final int BASE_PADDING = 0x6e0b5a01, LAST_PADDING = 0x6e0b5a02,
+            WATCHED = 0x6e0b5a03, NAV_STRIPPED = 0x6e0b5a04, BASE_NAV = 0x6e0b5a05,
+            PAD_POSTED = 0x6e0b5a06;
 
     /** Raises the whole keyboard by the "bottom space" setting (dp), read again on every attach. */
     private void hookBottomPadding(ClassLoader loader) throws Exception {
@@ -1061,6 +1120,15 @@ final class GboardExtras {
                         @Override public void onViewAttachedToWindow(View view) { pad(view); }
                         @Override public void onViewDetachedFromWindow(View view) { }
                     });
+                    v.addOnLayoutChangeListener((lv, l, t, r, b, ol, ot, or, ob) -> {
+                        if ((r - l) == (or - ol) && (b - t) == (ob - ot)) return;
+                        if (Boolean.TRUE.equals(lv.getTag(PAD_POSTED))) return;
+                        lv.setTag(PAD_POSTED, Boolean.TRUE);
+                        lv.post(() -> {
+                            lv.setTag(PAD_POSTED, null);
+                            pad(lv);
+                        });
+                    });
                 }
                 return result;
             });
@@ -1069,38 +1137,293 @@ final class GboardExtras {
 
     private final Map<View, Boolean> inputViews = new WeakHashMap<>();
 
-    /** Called by XGboardModule on each keyboard show so a changed setting applies without restarting Gboard. */
-    void refreshPadding() {
+    /** Re-evaluates bottom padding on attached InputViews (and activeIme's inputArea as fallback). */
+    public void refreshPadding() {
         java.util.List<View> views;
         synchronized (inputViews) { views = new java.util.ArrayList<>(inputViews.keySet()); }
-        for (View v : views) if (v.isAttachedToWindow()) pad(v);
+        boolean foundAttached = false;
+        for (View v : views) {
+            if (v != null && v.isAttachedToWindow()) {
+                foundAttached = true;
+                pad(v);
+            }
+        }
+        if (!foundAttached) {
+            InputMethodService ime = activeIme.get();
+            if (ime != null && ime.getWindow() != null && ime.getWindow().getWindow() != null) {
+                View inputArea = ime.getWindow().getWindow().findViewById(android.R.id.inputArea);
+                View found = findInputView(inputArea, 0);
+                if (found != null && found.isAttachedToWindow()) {
+                    synchronized (inputViews) { inputViews.put(found, Boolean.TRUE); }
+                    pad(found);
+                }
+            }
+        }
+    }
+
+    private static View findInputView(View view, int depth) {
+        if (view == null || depth > 6) return null;
+        if (INPUT_VIEW.equals(view.getClass().getName())) return view;
+        if (view instanceof android.view.ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View match = findInputView(vg.getChildAt(i), depth + 1);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    /** Returns bottom navigation bar inset in px, or -1 if WindowInsets are not yet available. */
+    private static int navInsetBottomOrUnknown(View v) {
+        try {
+            android.view.WindowInsets wi = v.getRootWindowInsets();
+            if (wi != null) {
+                return wi.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()).bottom;
+            }
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    private static int navPaddingLimit(View v, int nav) {
+        float density = v.getResources().getDisplayMetrics().density;
+        int cap = Math.round(64f * density);
+        return nav > 0 ? Math.min(nav + Math.round(8f * density), cap) : cap;
+    }
+
+    private static int adjustBaseForNav(int savedBase, Object savedNavObj, int currentNav, boolean navStripped) {
+        if (currentNav < 0) return savedBase;
+        if (savedNavObj instanceof Integer origNav && origNav >= 0) {
+            if (origNav == currentNav) return savedBase;
+            int nonNavExtra = Math.max(0, savedBase - origNav);
+            return currentNav + nonNavExtra;
+        }
+        return navStripped ? Math.min(savedBase, currentNav) : savedBase;
+    }
+
+    private boolean isPhysicalKeyboardStrip(View v, float density) {
+        InputMethodService ime = activeIme.get();
+        if (ime != null) {
+            try {
+                if (!ime.isInputViewShown()) return true;
+            } catch (Throwable ignored) { }
+        }
+        int h = v.getHeight();
+        return h > 0 && h < Math.round(120f * density);
+    }
+
+    private static Rect windowBounds(View view) {
+        if (view == null) return null;
+        try {
+            WindowManager wm = view.getContext().getSystemService(WindowManager.class);
+            if (wm != null) {
+                WindowMetrics metrics = wm.getCurrentWindowMetrics();
+                if (metrics != null) {
+                    Rect b = metrics.getBounds();
+                    if (b != null && b.width() > 0 && b.height() > 0) {
+                        return b;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        try {
+            DisplayMetrics dm = view.getResources().getDisplayMetrics();
+            if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                return new Rect(0, 0, dm.widthPixels, dm.heightPixels);
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    private static boolean isFloatingWindow(View view) {
+        if (view == null) return false;
+        try {
+            Rect bounds = windowBounds(view);
+            if (bounds == null) return false;
+            float density = view.getResources().getDisplayMetrics().density;
+            int winW = bounds.width();
+            int winBottom = bounds.bottom;
+            if (winW <= 0 || winBottom <= 0) return false;
+            View root = view.getRootView();
+            if (root != null) {
+                int rootW = root.getWidth();
+                if (rootW > 0 && rootW < Math.round(winW * 0.85f)) {
+                    return true;
+                }
+                int rootH = root.getHeight();
+                if (rootH > 0) {
+                    int[] loc = new int[2];
+                    root.getLocationOnScreen(loc);
+                    if (loc[1] + rootH < winBottom - Math.round(80f * density)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static boolean isFloatingKeyboardView(View view) {
+        if (isFloatingWindow(view)) return true;
+        if (view == null) return false;
+        try {
+            Rect bounds = windowBounds(view);
+            if (bounds == null) return false;
+            float density = view.getResources().getDisplayMetrics().density;
+            int winW = bounds.width();
+            int winBottom = bounds.bottom;
+            if (winW <= 0 || winBottom <= 0) return false;
+            int maxW = Math.round(winW * 0.85f);
+            int liftThreshold = winBottom - Math.round(80f * density);
+            View floatingArea = findTaggedKeyboardArea(view, 0);
+            if (floatingArea != null && floatingArea.isShown()) {
+                int w = floatingArea.getWidth();
+                int h = floatingArea.getHeight();
+                if (w > 0 && h > 0 && w < maxW) {
+                    int[] loc = new int[2];
+                    floatingArea.getLocationOnScreen(loc);
+                    if (loc[1] + h < liftThreshold) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static View findTaggedKeyboardArea(View view, int depth) {
+        if (view == null || depth > 12 || view.getVisibility() != View.VISIBLE) return null;
+        Object tag = view.getTag();
+        if (tag instanceof String s && s.contains(".keyboard-base-area")) {
+            if (view.isShown() && view.getWidth() > 0 && view.getHeight() > 0) {
+                return view;
+            }
+        }
+        if (view instanceof android.view.ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View match = findTaggedKeyboardArea(vg.getChildAt(i), depth + 1);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
 
     private void pad(View v) {
-        int dp;
-        SharedPreferences p = livePrefs();
-        try { dp = p == null ? 0 : p.getInt(Prefs.BOTTOM_PADDING, 0); } catch (Throwable t) { dp = 0; }
-        Object last = v.getTag(LAST_PADDING);
-        // Never used: leave Gboard's own padding alone.
-        if (dp <= 0 && last == null) return;
-        int current = v.getPaddingBottom();
-        int px = Math.round(Math.max(0, Math.min(64, dp)) * v.getResources().getDisplayMetrics().density);
-        int base;
-        if (CompactBar.isBottomBarActive()) {
-            // CompactBar strips the navigation-bar inset under the HyperOS bar, so base is always 0.
-            base = 0;
-        } else {
+        try {
+            if (v == null || !v.isAttachedToWindow()) return;
+            if (v.isInLayout()) {
+                v.post(() -> {
+                    if (v.isAttachedToWindow() && !v.isInLayout()) pad(v);
+                });
+                return;
+            }
+            int dp = Prefs.effectiveInt(livePrefs(), Prefs.BOTTOM_PADDING);
+            DeviceCapabilities caps = DeviceCapabilities.of(v.getContext());
+            float density = v.getResources().getDisplayMetrics().density;
+            int navRaw = navInsetBottomOrUnknown(v);
+            int nav = Math.max(0, navRaw);
+            boolean largeTabletTaskbar = DeviceCapabilities.isLargeScreen(v.getContext())
+                    && nav > Math.round(40f * density);
+            boolean barActive = caps.supportsXiaomiBottomBar
+                    && CompactBar.isBottomBarActive()
+                    && !largeTabletTaskbar;
+            Object last = v.getTag(LAST_PADDING);
             Object saved = v.getTag(BASE_PADDING);
-            // If Gboard changed the padding since we last wrote it (rotation, insets, one-handed mode),
-            // its new value is the base.
-            base = last instanceof Integer l && current == l && saved instanceof Integer i ? i : current;
-        }
-        int target = base + px;
-        v.setTag(BASE_PADDING, base);
-        v.setTag(LAST_PADDING, dp > 0 ? target : null);
-        if (current != target) {
-            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), target);
-        }
+            Object savedNav = v.getTag(BASE_NAV);
+            boolean navStripped = Boolean.TRUE.equals(v.getTag(NAV_STRIPPED));
+            int current = v.getPaddingBottom();
+            int px = Math.round(Math.max(0, Math.min(Prefs.MAX_BOTTOM_PADDING, dp)) * density);
+            boolean suppressExtraPad = dp <= 0 || isFloatingKeyboardView(v) || isPhysicalKeyboardStrip(v, density);
+
+            if (barActive) {
+                int limit = navPaddingLimit(v, nav);
+                if (suppressExtraPad) {
+                    if (last == null && !navStripped) {
+                        // Strip a leaked navigation-bar inset even when bottom-space preference is 0dp.
+                        if (current <= 0 || current > limit) return;
+                        v.setTag(BASE_PADDING, current);
+                        v.setTag(BASE_NAV, navRaw);
+                        v.setTag(LAST_PADDING, 0);
+                        v.setTag(NAV_STRIPPED, Boolean.TRUE);
+                        v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), 0);
+                        return;
+                    }
+                    if (saved == null && current > 0 && current <= limit && !(last instanceof Integer l && current == l)) {
+                        v.setTag(BASE_PADDING, current);
+                        v.setTag(BASE_NAV, navRaw);
+                        v.setTag(NAV_STRIPPED, Boolean.TRUE);
+                    }
+                    v.setTag(LAST_PADDING, 0);
+                    if (current != 0 && (current <= limit || (last instanceof Integer l && current == l))) {
+                        v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), 0);
+                    }
+                    return;
+                }
+                boolean stillOurs = last instanceof Integer l && current == l;
+                if (!stillOurs && current > limit && current != px) {
+                    // Do not overwrite an unrelated large bottom inset.
+                    return;
+                }
+                boolean looksLikeNav = nav > 0
+                        ? Math.abs(current - nav) <= Math.round(4f * density)
+                        : (current > 0 && current <= limit);
+                if (saved == null && !stillOurs) {
+                    if (looksLikeNav) {
+                        v.setTag(BASE_PADDING, current);
+                        v.setTag(BASE_NAV, navRaw);
+                        v.setTag(NAV_STRIPPED, Boolean.TRUE);
+                    } else if (current == 0 || current <= limit) {
+                        v.setTag(BASE_PADDING, current);
+                        v.setTag(BASE_NAV, navRaw);
+                    }
+                }
+                v.setTag(LAST_PADDING, px);
+                if (current != px) {
+                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), px);
+                }
+                return;
+            }
+
+            // HyperOS bottom bar is inactive (or large tablet taskbar is active): restore only nav/extra
+            // padding we touched, or apply additive dp on docked touch keyboards.
+            if (suppressExtraPad) {
+                if (navStripped && saved instanceof Integer origBase) {
+                    boolean stillOurs = last instanceof Integer l && current == l;
+                    int restored = adjustBaseForNav(origBase, savedNav, navRaw, true);
+                    v.setTag(NAV_STRIPPED, null);
+                    v.setTag(LAST_PADDING, null);
+                    v.setTag(BASE_PADDING, null);
+                    v.setTag(BASE_NAV, null);
+                    if (stillOurs && current != restored) {
+                        v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), restored);
+                    }
+                    return;
+                }
+                if (last == null) return;
+                int base = last instanceof Integer l && current == l && saved instanceof Integer i
+                        ? adjustBaseForNav(i, savedNav, navRaw, false)
+                        : current;
+                v.setTag(BASE_PADDING, null);
+                v.setTag(BASE_NAV, null);
+                v.setTag(LAST_PADDING, null);
+                v.setTag(NAV_STRIPPED, null);
+                if (current != base) {
+                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), base);
+                }
+                return;
+            }
+
+            int base = last instanceof Integer l && current == l && saved instanceof Integer i
+                    ? adjustBaseForNav(i, savedNav, navRaw, false)
+                    : current;
+            int target = base + px;
+            v.setTag(BASE_PADDING, base);
+            v.setTag(BASE_NAV, navRaw);
+            v.setTag(LAST_PADDING, target);
+            v.setTag(NAV_STRIPPED, null);
+            if (current != target) {
+                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), target);
+            }
+        } catch (Throwable ignored) { }
     }
 
     // ---------------------------------------------------------------- swipe down to dismiss
@@ -1121,8 +1444,52 @@ final class GboardExtras {
         });
     }
 
+    private static boolean isFloatingHeader(View holder) {
+        if (isFloatingWindow(holder)) return true;
+        if (holder == null) return false;
+        try {
+            Rect bounds = windowBounds(holder);
+            if (bounds == null) return false;
+            float density = holder.getResources().getDisplayMetrics().density;
+            int winW = bounds.width();
+            int winBottom = bounds.bottom;
+            if (winW <= 0 || winBottom <= 0) return false;
+            int holderW = holder.getWidth();
+            if (holderW > 0 && holderW < Math.round(winW * 0.85f)) {
+                View container = holder;
+                boolean foundKeyboardArea = false;
+                for (int depth = 0; depth < 8; depth++) {
+                    if (!(container.getParent() instanceof View parent)) break;
+                    Object tag = parent.getTag();
+                    if (tag instanceof String s && s.contains(".keyboard-base-area")) {
+                        container = parent;
+                        foundKeyboardArea = true;
+                        break;
+                    }
+                    int pw = parent.getWidth();
+                    if (pw > 0 && pw >= Math.round(winW * 0.9f)) break;
+                    container = parent;
+                }
+                int ch = container.getHeight();
+                if (ch > 0 && (foundKeyboardArea || (container != holder && ch >= Math.round(120f * density)))) {
+                    int[] loc = new int[2];
+                    container.getLocationOnScreen(loc);
+                    if (loc[1] + ch < winBottom - Math.round(80f * density)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
     private boolean onHeaderTouch(View holder, MotionEvent event) {
         if (holder == null || event == null || !isHeader(holder) || cancelling.get()) return false;
+        if (isFloatingHeader(holder)) {
+            Swipe existing = swipes.get(holder);
+            if (existing != null) existing.reset();
+            return false;
+        }
         Swipe swipe = swipes.get(holder);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -1294,17 +1661,26 @@ final class GboardExtras {
     private EventShape shape;
 
     /** Gboard's input event entry: shared by Shift + Backspace forward delete and the globe-switch commit. */
-    private void hookInputEvents(ClassLoader loader) throws Exception {
-        boolean shiftDelete = on(Prefs.SHIFT_DELETE);
+    private void hookInputEvents(ClassLoader loader, DeviceCapabilities caps) throws Exception {
+        boolean shiftDelete = on(Prefs.SHIFT_DELETE, caps);
         Method entry = null;
         Method dispatch = null;
         for (Class<?> c = loader.loadClass("com.android.inputmethod.latin.LatinIME");
                 c != null && c != InputMethodService.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
-                if (m.getParameterCount() != 1 || Modifier.isStatic(m.getModifiers())
+                int mods = m.getModifiers();
+                if (m.getParameterCount() != 1
+                        || Modifier.isStatic(mods) || Modifier.isAbstract(mods)
+                        || m.isSynthetic() || m.isBridge()
                         || !isEvent(m.getParameterTypes()[0])) continue;
                 if (m.getReturnType() == void.class) {
-                    if (entry != null) throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
+                    if (entry != null) {
+                        if (entry.getName().equals(m.getName())
+                                && entry.getParameterTypes()[0] == m.getParameterTypes()[0]) {
+                            continue;
+                        }
+                        throw new IllegalStateException("input entry is ambiguous: " + entry + ", " + m);
+                    }
                     entry = m;
                 } else if (m.getReturnType() == boolean.class && dispatch == null) {
                     dispatch = m;
@@ -1315,16 +1691,16 @@ final class GboardExtras {
         shape = new EventShape(entry.getParameterTypes()[0]);
         module.hook(entry, chain -> {
             Object event = chain.getArg(0);
-            if (on(Prefs.PINYIN_GLOBE_RAW)) noteGlobeSwitchEvent(event, chain.getThisObject());
+            if (on(Prefs.PINYIN_GLOBE_RAW, caps)) noteGlobeSwitchEvent(event, chain.getThisObject());
             Object mapped = shiftDelete ? remap(event) : event;
             if (mapped == event) return chain.proceed();
             Object[] args = chain.getArgs().toArray();
             args[0] = mapped;
             return chain.proceed(args);
         });
-        if (dispatch != null && on(Prefs.PINYIN_GLOBE_RAW)) {
+        if (dispatch != null && on(Prefs.PINYIN_GLOBE_RAW, caps)) {
             module.hook(dispatch, chain -> {
-                if (on(Prefs.PINYIN_GLOBE_RAW)) noteGlobeSwitchEvent(chain.getArg(0), chain.getThisObject());
+                if (on(Prefs.PINYIN_GLOBE_RAW, caps)) noteGlobeSwitchEvent(chain.getArg(0), chain.getThisObject());
                 return chain.proceed();
             });
         }
@@ -1462,7 +1838,7 @@ final class GboardExtras {
     }
 
     private void commitRawOnGlobeSwitch(InputMethodService ime) {
-        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW)) return;
+        if (ime == null || !on(Prefs.PINYIN_GLOBE_RAW, null)) return;
         android.view.inputmethod.InputConnection ic = ime.getCurrentInputConnection();
         if (ic == null) return;
         String raw = currentTypedLetters();

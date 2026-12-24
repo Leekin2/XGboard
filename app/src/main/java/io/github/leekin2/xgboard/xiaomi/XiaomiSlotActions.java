@@ -4,6 +4,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Color;
@@ -18,23 +19,27 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.InputMethodSubtype;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupWindow;
+import android.widget.RelativeLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -67,12 +72,12 @@ final class XiaomiSlotActions {
             "com.iflytek.inputmethod.miui", "com.iflytek.inputmethod.blackshark",
             "com.miui.inputmethod", "com.xiaomi.type", "com.miui.catcherpatch");
 
-    private static final int DEFAULT_ICON_COLOR = 0xFF747474;
     private static final int DEFAULT_ACCENT_COLOR = 0xFF0D84FF;
     private static final int TAG_GESTURE_EXCLUSION_SET = 0x58474201;
     private static final int TAG_SLOT_BASE_METRICS = 0x58474202;
     private static final int TAG_FUNCTION_GRID = 0x58474203;
     private static final int TAG_DIM_RUNNER = 0x58474204;
+    private static final int TAG_EXCLUSION_SIZE = 0x58474205;
     private static final long DIM_POLL_MS = 350L;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -80,6 +85,7 @@ final class XiaomiSlotActions {
     private static volatile ClassLoader sPhraseCl;
     private static volatile String sLeftCustom;
     private static volatile String sRightCustom;
+    private static Runnable sPendingLangCheck;
 
     private XiaomiSlotActions() { }
 
@@ -103,7 +109,14 @@ final class XiaomiSlotActions {
     }
 
     static boolean isAvailable(String key) {
+        return isAvailable(key, null);
+    }
+
+    static boolean isAvailable(String key, Context fallbackCtx) {
         InputMethodService ims = currentIms();
+        if (ims == null && fallbackCtx instanceof InputMethodService s) {
+            ims = s;
+        }
         if ("kashi_emoji".equals(key)) {
             return ims != null && XiaomiGboardBridge.isGboard(ims) && Build.VERSION.SDK_INT >= 34;
         }
@@ -111,6 +124,14 @@ final class XiaomiSlotActions {
             return ims != null && XiaomiGboardBridge.canOpenExtension(ims, XiaomiGboardBridge.TRANSLATE_EXT);
         }
         return true;
+    }
+
+    static boolean needsGboardActionRefresh(Context ctx, List<?> values) {
+        if (values == null) return false;
+        if (!values.contains("kashi_emoji") && isAvailable("kashi_emoji", ctx)) {
+            return true;
+        }
+        return !values.contains("kashi_translate") && isAvailable("kashi_translate", ctx);
     }
 
     static String filterLeft(String key) {
@@ -131,18 +152,25 @@ final class XiaomiSlotActions {
             List<String> values = (List<String>) rawValues;
             List<String> titles = (List<String>) rawTitles;
 
-            for (String v : CUSTOM_VALUES) {
-                values.remove(v);
+            // Remove existing custom entries by paired index so stock titles are never desynced.
+            int minLen = Math.min(values.size(), titles.size());
+            for (int i = minLen - 1; i >= 0; i--) {
+                if (customIndex(values.get(i)) >= 0) {
+                    values.remove(i);
+                    titles.remove(i);
+                }
             }
-            for (String title : CUSTOM_TITLES) {
-                titles.removeAll(Arrays.asList(XiaomiStrings.allSpellings(title)));
+            for (int i = values.size() - 1; i >= 0; i--) {
+                if (customIndex(values.get(i)) >= 0) {
+                    values.remove(i);
+                }
             }
             if (values.size() != titles.size()) {
                 Log.w(XiaomiEngineConfig.TAG, "function lists differ: " + values.size() + "/" + titles.size());
                 return;
             }
             for (int i = 0; i < CUSTOM_VALUES.length; i++) {
-                if (isAvailable(CUSTOM_VALUES[i])) {
+                if (isAvailable(CUSTOM_VALUES[i], context)) {
                     values.add(CUSTOM_VALUES[i]);
                     titles.add(XiaomiStrings.t(context, CUSTOM_TITLES[i]));
                 }
@@ -247,10 +275,63 @@ final class XiaomiSlotActions {
         // so repeated calls / orientation changes never accumulate padding or clip fixed-width slots.
         ViewGroup.LayoutParams rawLp = layout.getLayoutParams();
         if (rawLp instanceof ViewGroup.MarginLayoutParams lp) {
-            int[] base = layout.getTag(TAG_SLOT_BASE_METRICS) instanceof int[] b ? b : null;
+            int[] screenMetrics = readRealWindowMetrics(layout.getContext());
+            int orientation = screenMetrics[0];
+            int screenW = screenMetrics[1];
+            int[] base = layout.getTag(TAG_SLOT_BASE_METRICS) instanceof int[] b && b.length == 6 ? b : null;
             if (base == null) {
-                base = new int[]{layout.getPaddingStart(), layout.getPaddingEnd(), lp.width};
+                base = new int[]{
+                        layout.getPaddingStart(),
+                        layout.getPaddingEnd(),
+                        lp.width,
+                        0,
+                        orientation,
+                        screenW
+                };
                 layout.setTag(TAG_SLOT_BASE_METRICS, base);
+            } else if (base[4] != orientation || base[5] != screenW) {
+                // Orientation or multi-window width changed: refresh base metrics only when fresh
+                // margins arrive (or revert prior shift first) so stale dimensions never carry over.
+                int prevShift = base[3];
+                int curMargin = isLeft ? lp.getMarginStart() : lp.getMarginEnd();
+                if (curMargin > 0) {
+                    int freshPadStart = layout.getPaddingStart();
+                    int freshPadEnd = layout.getPaddingEnd();
+                    if (prevShift > 0) {
+                        if (isLeft && freshPadStart == base[0] + prevShift) {
+                            freshPadStart = base[0];
+                        } else if (!isLeft && freshPadEnd == base[1] + prevShift) {
+                            freshPadEnd = base[1];
+                        }
+                    }
+                    int freshWidth = (prevShift > 0 && lp.width > 0 && lp.width == base[2] + prevShift)
+                            ? base[2] : lp.width;
+                    base[0] = freshPadStart;
+                    base[1] = freshPadEnd;
+                    base[2] = freshWidth;
+                    base[3] = 0;
+                    base[4] = orientation;
+                    base[5] = screenW;
+                } else if (prevShift > 0) {
+                    boolean reverted = false;
+                    if (isLeft && layout.getPaddingStart() == base[0] + prevShift) {
+                        layout.setPaddingRelative(
+                                base[0], layout.getPaddingTop(), layout.getPaddingEnd(), layout.getPaddingBottom());
+                        reverted = true;
+                    } else if (!isLeft && layout.getPaddingEnd() == base[1] + prevShift) {
+                        layout.setPaddingRelative(
+                                layout.getPaddingStart(), layout.getPaddingTop(), base[1], layout.getPaddingBottom());
+                        reverted = true;
+                    }
+                    if (lp.width > 0 && base[2] > 0 && lp.width == base[2] + prevShift) {
+                        lp.width = base[2];
+                        reverted = true;
+                    }
+                    base[3] = 0;
+                    if (reverted) {
+                        layout.setLayoutParams(lp);
+                    }
+                }
             }
             boolean changed = false;
             if (isLeft && lp.getMarginStart() > 0) {
@@ -267,6 +348,7 @@ final class XiaomiSlotActions {
                     lp.width = base[2] + shift;
                 }
                 lp.setMarginStart(0);
+                base[3] = shift;
                 changed = true;
             } else if (!isLeft && lp.getMarginEnd() > 0) {
                 int shift = lp.getMarginEnd();
@@ -282,6 +364,7 @@ final class XiaomiSlotActions {
                     lp.width = base[2] + shift;
                 }
                 lp.setMarginEnd(0);
+                base[3] = shift;
                 changed = true;
             }
             if (changed) {
@@ -300,11 +383,38 @@ final class XiaomiSlotActions {
         }
     }
 
+    private static int[] readRealWindowMetrics(Context ctx) {
+        try {
+            if (ctx != null) {
+                WindowManager wm = ctx.getSystemService(WindowManager.class);
+                if (wm != null) {
+                    Rect b = wm.getCurrentWindowMetrics().getBounds();
+                    int w = b.width();
+                    int h = b.height();
+                    if (w > 0 && h > 0) {
+                        int orient = w > h ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+                        return new int[]{orient, w};
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        try {
+            Resources sys = Resources.getSystem();
+            return new int[]{sys.getConfiguration().orientation, sys.getDisplayMetrics().widthPixels};
+        } catch (Throwable ignored) {
+            return new int[]{Configuration.ORIENTATION_PORTRAIT, 0};
+        }
+    }
+
     private static void attachSystemGestureExclusion(View layout) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
         if (!Boolean.TRUE.equals(layout.getTag(TAG_GESTURE_EXCLUSION_SET))) {
             layout.setTag(TAG_GESTURE_EXCLUSION_SET, Boolean.TRUE);
-            layout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyExclusionRect(v));
+            layout.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                    applyExclusionRect(v);
+                }
+            });
         }
         applyExclusionRect(layout);
     }
@@ -313,9 +423,13 @@ final class XiaomiSlotActions {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
         int w = view.getWidth();
         int h = view.getHeight();
-        if (w > 0 && h > 0) {
-            view.setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, w, h)));
+        if (w <= 0 || h <= 0) return;
+        long key = (((long) w) << 32) | (h & 0xFFFFFFFFL);
+        if (view.getTag(TAG_EXCLUSION_SIZE) instanceof Long prev && prev == key) {
+            return;
         }
+        view.setTag(TAG_EXCLUSION_SIZE, key);
+        view.setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, w, h)));
     }
 
     /**
@@ -394,10 +508,11 @@ final class XiaomiSlotActions {
                 isLeft ? "sCanPopCloudClipboardViewLeft" : "sCanPopCloudClipboardViewRight", false);
 
         layout.setVisibility(View.VISIBLE);
+        int initColor = XiaomiBarEngine.isActiveDarkMode(layout.getContext()) ? 0xE6FFFFFF : 0xCC1C1E22;
         if (button.getBackground() instanceof XiaomiLineIcon existing) {
             existing.setType(CUSTOM_ICONS[idx]);
         } else {
-            button.setBackground(new XiaomiLineIcon(CUSTOM_ICONS[idx], DEFAULT_ICON_COLOR));
+            button.setBackground(new XiaomiLineIcon(CUSTOM_ICONS[idx], initColor));
         }
 
         Class<?> utilCls = XiaomiEngineConfig.findClass("com.miui.inputmethod.InputMethodUtil", sPhraseCl);
@@ -417,6 +532,26 @@ final class XiaomiSlotActions {
 
     private static boolean needsDynamicDim(String key) {
         return "kashi_copypaste".equals(key) || "kashi_undo".equals(key) || "kashi_redo".equals(key);
+    }
+
+    static void cancelPendingDimWatchers() {
+        Runnable prevLang = sPendingLangCheck;
+        if (prevLang != null) {
+            sPendingLangCheck = null;
+            MAIN_HANDLER.removeCallbacks(prevLang);
+        }
+        try {
+            ClassLoader cl = sPhraseCl;
+            if (cl == null) return;
+            Class<?> mgrCls = XiaomiEngineConfig.findClass("com.miui.inputmethod.InputMethodBottomManager", cl);
+            if (mgrCls == null) return;
+            if (XiaomiEngineConfig.getStaticField(mgrCls, "sLeftButton") instanceof View lv) {
+                stopDimWatch(lv);
+            }
+            if (XiaomiEngineConfig.getStaticField(mgrCls, "sRightButton") instanceof View rv) {
+                stopDimWatch(rv);
+            }
+        } catch (Throwable ignored) { }
     }
 
     private static void stopDimWatch(View button) {
@@ -497,9 +632,17 @@ final class XiaomiSlotActions {
             }
 
             float d = ctx.getResources().getDisplayMetrics().density;
+            boolean glassOn = XiaomiGlassHelper.isGlassModeOn();
+            boolean dark = XiaomiBarEngine.isActiveDarkMode(ctx);
+            int strokeW = Math.max(1, Math.round(d));
+
+            if (glassOn) {
+                clearSettingsPopupWrappers(settingsPopup, parent);
+            }
+
             LinearLayout grid = new LinearLayout(ctx);
-            grid.setTag(TAG_FUNCTION_GRID);
             grid.setOrientation(LinearLayout.VERTICAL);
+            grid.setBackground(null);
             grid.setPadding(Math.round(8.0f * d), Math.round(6.0f * d), Math.round(8.0f * d), Math.round(10.0f * d));
 
             int count = Math.min(values.size(), titles.size());
@@ -508,6 +651,7 @@ final class XiaomiSlotActions {
                 if (i % 4 == 0) {
                     row = new LinearLayout(ctx);
                     row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setBackground(null);
                     grid.addView(row, new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
@@ -523,16 +667,31 @@ final class XiaomiSlotActions {
 
                 GradientDrawable bg = new GradientDrawable();
                 bg.setCornerRadius(16.0f * d);
-                bg.setColor(selected ? resColor(listView, "input_method_bottom_function_check_item_background", 0x2E0D84FF) : 0);
+                int rippleColor;
+                if (glassOn) {
+                    if (selected) {
+                        bg.setColor(dark ? 0x420D84FF : 0x2B0D84FF);
+                        bg.setStroke(strokeW, dark ? 0x803DA0FF : 0x580D84FF);
+                    } else {
+                        bg.setColor(dark ? 0x1EFFFFFF : 0x85FFFFFF);
+                        bg.setStroke(strokeW, dark ? 0x2AFFFFFF : 0x1A000000);
+                    }
+                    rippleColor = dark ? 0x38FFFFFF : 0x1F000000;
+                } else {
+                    bg.setColor(selected ? resColor(listView, "input_method_bottom_function_check_item_background", 0x2E0D84FF) : 0);
+                    rippleColor = resColor(listView, "input_method_list_view_background_pressed", 0x22888888);
+                }
                 GradientDrawable mask = new GradientDrawable();
                 mask.setCornerRadius(16.0f * d);
                 mask.setColor(Color.WHITE);
-                tile.setBackground(new RippleDrawable(
-                        ColorStateList.valueOf(resColor(listView, "input_method_list_view_background_pressed", 0x22888888)),
-                        bg, mask));
+                tile.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), bg, mask));
+
+                int labelColor = glassOn
+                        ? (selected ? (dark ? 0xFF5CAEFF : DEFAULT_ACCENT_COLOR) : (dark ? 0xF0FFFFFF : 0xE614161A))
+                        : listColor(listView, selected);
 
                 ImageView iv = new ImageView(ctx);
-                setListIcon(iv, selected ? blueIcons : blackIcons, i, selected, values);
+                setListIcon(iv, selected ? blueIcons : blackIcons, i, selected, values, glassOn, labelColor);
                 iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 tile.addView(iv, new LinearLayout.LayoutParams(Math.round(28.0f * d), Math.round(28.0f * d)));
 
@@ -542,7 +701,7 @@ final class XiaomiSlotActions {
                 tv.setGravity(android.view.Gravity.CENTER);
                 tv.setMaxLines(2);
                 tv.setEllipsize(TextUtils.TruncateAt.END);
-                tv.setTextColor(listColor(listView, selected));
+                tv.setTextColor(labelColor);
                 LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 tvLp.topMargin = Math.round(6.0f * d);
@@ -563,18 +722,49 @@ final class XiaomiSlotActions {
                     row.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
                 }
             }
+            int edge = Math.round(16.0f * d);
+            int maxTabletW = Math.round(520.0f * d);
+            int screenW = readRealWindowMetrics(ctx)[1];
+            if (screenW <= 0) {
+                screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            }
+            boolean capWidth = screenW > maxTabletW + (2 * edge);
+            int targetWidth = capWidth ? maxTabletW : ViewGroup.LayoutParams.MATCH_PARENT;
+
             ViewGroup.LayoutParams parentLp = parent.getLayoutParams();
             if (parentLp != null) {
-                parentLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                parentLp.width = targetWidth;
                 if (parentLp instanceof ViewGroup.MarginLayoutParams mlp) {
-                    int edge = Math.round(16.0f * d);
                     mlp.leftMargin = Math.max(mlp.leftMargin, edge);
                     mlp.rightMargin = Math.max(mlp.rightMargin, edge);
                 }
+                if (capWidth) {
+                    if (parentLp instanceof LinearLayout.LayoutParams llp) {
+                        llp.gravity = Gravity.CENTER_HORIZONTAL;
+                    } else if (parentLp instanceof FrameLayout.LayoutParams flp) {
+                        flp.gravity = Gravity.CENTER_HORIZONTAL | (flp.gravity & Gravity.VERTICAL_GRAVITY_MASK);
+                    } else if (parentLp instanceof RelativeLayout.LayoutParams rlp) {
+                        rlp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+                    }
+                }
                 parent.setLayoutParams(parentLp);
             }
-            parent.addView(grid, parent.indexOfChild(listView) + 1,
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            ScrollView scroll = new ScrollView(ctx);
+            scroll.setTag(TAG_FUNCTION_GRID);
+            scroll.setBackground(null);
+            scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.addView(grid, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            int childWidth = parentLp != null ? ViewGroup.LayoutParams.MATCH_PARENT : targetWidth;
+            LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                    childWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (capWidth && parentLp == null) {
+                scrollLp.gravity = Gravity.CENTER_HORIZONTAL;
+            }
+            parent.addView(scroll, parent.indexOfChild(listView) + 1, scrollLp);
             listView.setVisibility(View.GONE);
         } catch (Throwable t) {
             Log.e(XiaomiEngineConfig.TAG, "fitFunctionList failed", t);
@@ -582,23 +772,66 @@ final class XiaomiSlotActions {
         }
     }
 
-    private static void setListIcon(ImageView iv, TypedArray array, int idx, boolean selected, List<?> values) {
+    private static void clearSettingsPopupWrappers(Object settingsPopup, ViewGroup parent) {
+        try {
+            if (settingsPopup instanceof PopupWindow pw) {
+                pw.setElevation(0.0f);
+                View content = pw.getContentView();
+                if (content != null && content != parent) {
+                    content.setBackground(null);
+                    content.setBackgroundTintList(null);
+                    content.setElevation(0.0f);
+                }
+            }
+            parent.setBackgroundTintList(null);
+            parent.setElevation(0.0f);
+            android.view.ViewParent up = parent.getParent();
+            for (int depth = 0; up instanceof View v && depth < 5; depth++) {
+                v.setBackground(null);
+                v.setBackgroundTintList(null);
+                v.setElevation(0.0f);
+                up = v.getParent();
+            }
+            for (int i = 0; i < parent.getChildCount(); i++) {
+                View child = parent.getChildAt(i);
+                if (child == null) continue;
+                child.setBackground(null);
+                child.setBackgroundTintList(null);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void setListIcon(
+            ImageView iv,
+            TypedArray array,
+            int idx,
+            boolean selected,
+            List<?> values,
+            boolean glassOn,
+            int targetColor) {
+        String key = (values != null && idx >= 0 && idx < values.size()) ? String.valueOf(values.get(idx)) : null;
+        int customIdx = customIndex(key);
+        if (customIdx >= 0) {
+            iv.setImageTintList(null);
+            iv.setImageDrawable(new XiaomiLineIcon(
+                    CUSTOM_ICONS[customIdx], glassOn ? targetColor : listColor(iv, selected))
+                    .size(stockIconSize(iv, array)));
+            return;
+        }
         if (array != null) {
             try {
-                if (idx < array.length()) {
+                if (idx >= 0 && idx < array.length()) {
                     iv.setImageResource(array.getResourceId(idx, 0));
+                    if (glassOn || !selected) {
+                        iv.setImageTintList(ColorStateList.valueOf(targetColor));
+                    } else {
+                        iv.setImageTintList(null);
+                    }
                     return;
                 }
             } catch (Throwable ignored) { }
         }
-        String key = (values != null && idx < values.size()) ? String.valueOf(values.get(idx)) : null;
-        int customIdx = customIndex(key);
-        if (customIdx < 0) {
-            iv.setImageDrawable(null);
-            return;
-        }
-        iv.setImageDrawable(new XiaomiLineIcon(CUSTOM_ICONS[customIdx], listColor(iv, selected))
-                .size(stockIconSize(iv, array)));
+        iv.setImageDrawable(null);
     }
 
     private static int stockIconSize(View view, TypedArray array) {
@@ -724,10 +957,16 @@ final class XiaomiSlotActions {
         if (isXiaomiIme(ims)) return false;
         try {
             if (XiaomiGboardBridge.isGboard(ims)) {
+                Runnable prevCheck = sPendingLangCheck;
+                if (prevCheck != null) {
+                    sPendingLangCheck = null;
+                    MAIN_HANDLER.removeCallbacks(prevCheck);
+                }
                 String beforeSpace = XiaomiGboardBridge.readSpacebarLanguageSignature(ims);
                 if (XiaomiGboardBridge.switchLanguage(ims)) {
                     if (beforeSpace != null) {
-                        MAIN_HANDLER.postDelayed(() -> {
+                        Runnable checkTask = () -> {
+                            sPendingLangCheck = null;
                             try {
                                 if (!ims.isInputViewShown()) return;
                                 String afterSpace = XiaomiGboardBridge.readSpacebarLanguageSignature(ims);
@@ -737,7 +976,9 @@ final class XiaomiSlotActions {
                                     }
                                 }
                             } catch (Throwable ignored) { }
-                        }, 120L);
+                        };
+                        sPendingLangCheck = checkTask;
+                        MAIN_HANDLER.postDelayed(checkTask, 120L);
                     }
                     return true;
                 }
@@ -814,7 +1055,7 @@ final class XiaomiSlotActions {
 
     private static void copyOrCut(InputMethodService ims, InputConnection ic, boolean cut) {
         if (ic == null) return;
-        XiaomiCopyPasteHelper.copyOrCut(ims, ic, cut, () -> copyOrCutWholeField(ims, ic, cut));
+        XiaomiCopyPasteHelper.copyOrCut(ims, ic, cut, curIc -> copyOrCutWholeField(ims, curIc, cut));
     }
 
     private static void copyOrCutWholeField(InputMethodService ims, InputConnection ic, boolean cut) {
