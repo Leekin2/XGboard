@@ -11,6 +11,8 @@ public final class Prefs {
     public static final int MAX_GLASS_BLUR = 60;
     public static final String GLASS_THEME = "xgboard_glass_theme";
     public static final String COMPACT_BAR = "xgboard_compact_bar";
+    /** Remove unresizable bottom gap caused by a bottom display cutout (e.g. rotated foldables). */
+    public static final String REMOVE_BOTTOM_CUTOUT = "xgboard_remove_bottom_cutout";
     /** Enhanced HyperOS bar functions (see KashiBridge). */
     public static final String KASHI_BAR = "xgboard_kashi_bar";
     public static final String BAR_GLASS = "xgboard_bar_glass";
@@ -90,6 +92,7 @@ public final class Prefs {
         DeviceCapabilities c = resolve(caps);
         if (KASHI_BAR.equals(key)) return c.supportsXiaomiBottomBar;
         if (COMPACT_BAR.equals(key)) return c.supportsCompactBar;
+        if (REMOVE_BOTTOM_CUTOUT.equals(key)) return c.supportsCompactBar;
         if (BAR_GLASS.equals(key)) return c.supportsBarGlass;
         if (CLIPBOARD_LIMIT.equals(key)) return c.supportsXiaomiClipboardPanel;
         if (HAPTICS.equals(key)) return c.supportsHaptics;

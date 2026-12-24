@@ -217,6 +217,17 @@ final class GboardExtras {
             // split_keyboard_not_enough_space once side padding is accounted for.
             flags.put("split_keyboard_default_input_area_width_dp", 540L);
         }
+        if (on(Prefs.REMOVE_BOTTOM_CUTOUT, caps)) {
+            // Override Gboard's OEM bottom padding flags (backed by ro.com.google.ime.kb_pad_*_b /
+            // kbp_f*_b) to "0" so they do not add extra bottom gap above the HyperOS bottom bar.
+            for (String f : new String[] {
+                    "config_keyboard_bottom_padding_portrait",
+                    "config_keyboard_bottom_padding_landscape",
+                    "config_keyboard_bottom_padding_foldable_portrait",
+                    "config_keyboard_bottom_padding_foldable_landscape" }) {
+                flags.put(f, "0");
+            }
+        }
         String stamp = cacheStamp(app);
         try (DexKitHolder dexkit = new DexKitHolder(app.sourceDir)) {
             if (!flags.isEmpty()) {

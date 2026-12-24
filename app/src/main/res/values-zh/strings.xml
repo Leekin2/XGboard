@@ -55,6 +55,8 @@
     <string name="s_kashi_bar">底栏按钮 13 种快捷功能、长按菜单、底栏与剪贴板跟随键盘颜色、置顶、可调历史上限</string>
     <string name="t_compact">精简底栏</string>
     <string name="s_compact">将小米底栏从 55dp 缩小到 36dp，按钮保留</string>
+    <string name="t_remove_bottom_cutout">消除底部挖孔死区</string>
+    <string name="s_remove_bottom_cutout">移除底部挖孔/安全区导致的不可调留白（如折叠屏倒持场景），让键盘可拉至底栏边缘</string>
     <string name="t_glass">毛玻璃透明</string>
     <string name="s_glass">让键盘背景像 HyperOS 毛玻璃一样模糊透明</string>
     <string name="t_bar_glass">透明底栏</string>

@@ -111,6 +111,15 @@ public final class CompactBar implements View.OnLayoutChangeListener {
         return bar != null && bar.isAttachedToWindow() && bar.isShown() && bar.getHeight() > 0;
     }
 
+    /** Independent opt-in toggle: removes the unresizable dead zone caused by a bottom display cutout. */
+    private static boolean bottomCutoutOff() {
+        try {
+            return Prefs.isEffectiveEnabled(GlassPrefs.get(), Prefs.REMOVE_BOTTOM_CUTOUT, null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Current live HyperOS bottom bar height in pixels, or {@code 0} when unavailable. */
     public static int getLiveBarHeightPx() {
         View bar = resolveLiveBar();
@@ -295,6 +304,9 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             hookBarRecolor(injector);
             hookManagerRecolor(loader);
             hookInputViewNavPadding(loader);
+            if (Prefs.isEffectiveEnabled(prefs, Prefs.REMOVE_BOTTOM_CUTOUT, caps)) {
+                hookDisplayCutoutBottom();
+            }
             hookBarIconCopies();
             hookPopups();
             logInfo("bottom bar hooks ready");
@@ -416,6 +428,64 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             try { dp = Prefs.effectiveInt(GlassPrefs.get(), Prefs.BOTTOM_PADDING); }
             catch (Throwable t) { dp = 0; }
             return dp > 0 ? Math.round(dp * density) : 0;
+        }
+
+        /**
+         * On Android 15+, Gboard (KeyboardPaddings) with auto_edge_to_edge_keyboard subtracts
+         * navBarHeight from Display.getCutout().getSafeInsetBottom() to size keyboard_bottom_frame.
+         * When a foldable or punch-hole device is rotated 180 degrees so the cutout sits at the
+         * bottom, Gboard adds an extra unresizable gap (e.g. 140px) above HyperOS's bottom bar.
+         * Return a copied DisplayCutout with zeroed bottom safe inset and bottom bounding rect from
+         * Display.getCutout() and WindowInsets.getDisplayCutout() (zeroing the backing fields
+         * bypasses ART inlining of getSafeInsetBottom()), while preserving top/left/right cutouts
+         * and keeping edge-to-edge enabled.
+         * Do not hook getSafeInsetBottom() directly, or the check below would short-circuit.
+         */
+        private static android.view.DisplayCutout stripBottomCutout(android.view.DisplayCutout orig) {
+            if (orig == null) return null;
+            int bottom = orig.getSafeInsetBottom();
+            Rect bottomRect = orig.getBoundingRectBottom();
+            if (bottom <= 0 && (bottomRect == null || bottomRect.isEmpty())) return orig;
+            android.graphics.Insets safe = android.graphics.Insets.of(
+                    orig.getSafeInsetLeft(), orig.getSafeInsetTop(), orig.getSafeInsetRight(), 0);
+            return new android.view.DisplayCutout(
+                    safe,
+                    orig.getBoundingRectLeft(),
+                    orig.getBoundingRectTop(),
+                    orig.getBoundingRectRight(),
+                    new Rect(),
+                    orig.getWaterfallInsets());
+        }
+
+        private void hookDisplayCutoutBottom() {
+            int hooked = 0;
+            try {
+                Method m = android.view.Display.class.getDeclaredMethod("getCutout");
+                doHook(m, chain -> {
+                    Object res = chain.proceed();
+                    if (bottomCutoutOff() && res instanceof android.view.DisplayCutout dc) {
+                        return stripBottomCutout(dc);
+                    }
+                    return res;
+                });
+                hooked++;
+            } catch (Throwable failure) {
+                logError("Display.getCutout guard unavailable", failure);
+            }
+            try {
+                Method m = WindowInsets.class.getDeclaredMethod("getDisplayCutout");
+                doHook(m, chain -> {
+                    Object res = chain.proceed();
+                    if (bottomCutoutOff() && res instanceof android.view.DisplayCutout dc) {
+                        return stripBottomCutout(dc);
+                    }
+                    return res;
+                });
+                hooked++;
+            } catch (Throwable failure) {
+                logError("WindowInsets.getDisplayCutout guard unavailable", failure);
+            }
+            logInfo("display cutout bottom guard ready hooks=" + hooked);
         }
 
         /**
