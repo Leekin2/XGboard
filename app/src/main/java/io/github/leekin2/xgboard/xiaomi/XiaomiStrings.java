@@ -1,6 +1,7 @@
 package io.github.leekin2.xgboard.xiaomi;
 
 import android.content.Context;
+import android.os.LocaleList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
@@ -62,10 +63,15 @@ public final class XiaomiStrings {
     private static Locale currentLocale(Context context) {
         try {
             if (context != null) {
-                return context.getResources().getConfiguration().getLocales().get(0);
+                LocaleList locales = context.getResources().getConfiguration().getLocales();
+                if (locales != null && !locales.isEmpty()) {
+                    Locale first = locales.get(0);
+                    if (first != null) return first;
+                }
             }
         } catch (Throwable ignored) { }
-        return Locale.getDefault();
+        Locale def = Locale.getDefault();
+        return def != null ? def : Locale.ENGLISH;
     }
 
     private static int langIndex(Locale locale) {
@@ -101,12 +107,13 @@ public final class XiaomiStrings {
 
     /** Returns every known translation of {@code english} (for deduplicating function lists). */
     public static String[] allSpellings(String english) {
+        if (english == null) return new String[0];
         String[] row = TABLE.get(english);
         String[] base = row != null ? row : new String[]{english};
-        String tr = english == null ? null : TR.get(english);
-        if (tr == null) return base;
+        String tr = TR.get(english);
+        if (tr == null) return Arrays.copyOf(base, base.length);
         for (String s : base) {
-            if (tr.equals(s)) return base;
+            if (tr.equals(s)) return Arrays.copyOf(base, base.length);
         }
         String[] out = Arrays.copyOf(base, base.length + 1);
         out[base.length] = tr;
