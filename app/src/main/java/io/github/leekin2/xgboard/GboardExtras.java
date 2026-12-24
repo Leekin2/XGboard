@@ -68,6 +68,9 @@ final class GboardExtras {
         shiftHeld = false;
         digitTriggerAt = 0L;
         clearTypedLetters();
+        synchronized (icComposing) {
+            icComposing.clear();
+        }
     }
 
     private Context resolveContext() {
@@ -211,6 +214,14 @@ final class GboardExtras {
                 flags.put("enable_one_handed_dialog", Boolean.TRUE);
             }
         }
+        if (on(Prefs.FOLDABLE_SPLIT, caps)) {
+            // Gboard's DeviceModeModule rejects foldables whose unfolded aspect ratio exceeds 1.34
+            // (e.g. wide/tall foldables at ~1.41-1.60), falling back to phone mode without split layout.
+            flags.put("foldable_aspect_ratio_max", 1.65d);
+            // Lower the default 600dp split input area minimum so 540-610dp inner screens do not trip
+            // split_keyboard_not_enough_space once side padding is accounted for.
+            flags.put("split_keyboard_default_input_area_width_dp", 540L);
+        }
         String stamp = cacheStamp(app);
         try (DexKitHolder dexkit = new DexKitHolder(app.sourceDir)) {
             if (!flags.isEmpty()) {
@@ -337,11 +348,19 @@ final class GboardExtras {
             if (!(result instanceof Long)) return result;
             // Haptics: Gboard keeps intensity control off by asking for an impossible SDK (1024).
             if ("vibration_effect_min_sdk".equals(key)) return Long.valueOf(1024L).equals(result) ? forced : result;
+            // Foldable split: only lower a stricter minimum width, keeping any looser remote value.
+            if ("split_keyboard_default_input_area_width_dp".equals(key)) {
+                return ((Long) result) > ((Long) forced) ? forced : result;
+            }
             return forced;
         }
         if (forced instanceof Double) {
             // Writing tools: the output-language filter drops Turkish results; turn it off.
             if ("writing_tools_language_similarity_threshold".equals(key)) return result instanceof Double ? forced : result;
+            // Foldable split: only raise a stricter aspect ratio cap, keeping any looser remote value.
+            if ("foldable_aspect_ratio_max".equals(key)) {
+                return result instanceof Double d && d < (Double) forced ? forced : result;
+            }
             // Next-word threshold: only relax a stricter threshold, keeping any looser remote value.
             return result instanceof Double d && d > (Double) forced ? forced : result;
         }
@@ -1728,9 +1747,10 @@ final class GboardExtras {
     private static final int KEYCODE_SWITCH_KEYBOARD_AND_CLOSE_EXT = -10117;
     private static final int KEYCODE_DEACTIVATE_SUPP_KEYBOARD = -10160;
     private static final int KEYCODE_SWITCH_KEYBOARD_WITH_INPUT = -10210;
+    private static final int KEYCODE_IME_COMMIT_TEXT = -10216;
 
-    private final StringBuilder typedLetters = new StringBuilder();
-    private volatile long typedLettersAt;
+    private final PinyinDigitRewrite.RawLetterBuffer typedLetters = new PinyinDigitRewrite.RawLetterBuffer();
+    private volatile boolean pinyinDigitDisabled;
     private volatile Object lastKeyEventObj;
     private volatile long lastKeyEventAt;
     private final ThreadLocal<Boolean> selfRewriting = ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -1744,7 +1764,7 @@ final class GboardExtras {
      */
     private void noteDigitTrigger(Object event) {
         EventShape s = shape;
-        if (s == null || event == null || event.getClass() != s.type) return;
+        if (pinyinDigitDisabled || s == null || event == null || event.getClass() != s.type) return;
         long nowEv = android.os.SystemClock.uptimeMillis();
         if (event == lastKeyEventObj && nowEv - lastKeyEventAt < 8L) return;
         lastKeyEventObj = event;
@@ -1761,6 +1781,7 @@ final class GboardExtras {
                 Object entry = Array.get(data, i);
                 if (entry == null) continue;
                 int code = s.code.getInt(entry);
+                if (code == KEYCODE_IME_COMMIT_TEXT) continue;
                 Object payload = s.payload.get(entry);
                 if (payload instanceof CharSequence cs && cs.length() == 1) {
                     char ch = cs.charAt(0);
@@ -1802,7 +1823,9 @@ final class GboardExtras {
                 }
             }
         } catch (Throwable failure) {
-            shape = null;
+            pinyinDigitDisabled = true;
+            clearTypedLetters();
+            consumeDigitTrigger();
             module.error("digit trigger disabled", failure);
         }
     }
@@ -1818,42 +1841,19 @@ final class GboardExtras {
     }
 
     private void appendTypedLetter(char c) {
-        long now = android.os.SystemClock.uptimeMillis();
-        synchronized (typedLetters) {
-            if (typedLetters.length() > 0 && now - typedLettersAt > 10_000L) {
-                typedLetters.setLength(0);
-            }
-            if (typedLetters.length() < 32) {
-                typedLetters.append(c);
-            }
-            typedLettersAt = now;
-        }
+        typedLetters.append(c, android.os.SystemClock.uptimeMillis());
     }
 
     private void popTypedLetter() {
-        synchronized (typedLetters) {
-            if (typedLetters.length() > 0) {
-                typedLetters.setLength(typedLetters.length() - 1);
-                typedLettersAt = android.os.SystemClock.uptimeMillis();
-            }
-        }
+        typedLetters.pop(android.os.SystemClock.uptimeMillis());
     }
 
     private String currentTypedLetters() {
-        long now = android.os.SystemClock.uptimeMillis();
-        synchronized (typedLetters) {
-            if (typedLetters.length() == 0 || now - typedLettersAt > 10_000L) {
-                typedLetters.setLength(0);
-                return null;
-            }
-            return typedLetters.toString();
-        }
+        return typedLetters.snapshot(android.os.SystemClock.uptimeMillis());
     }
 
     private void clearTypedLetters() {
-        synchronized (typedLetters) {
-            typedLetters.setLength(0);
-        }
+        typedLetters.clear();
     }
 
     private static boolean isDigitPanelSwitch(int code, Object payload) {
@@ -1907,7 +1907,8 @@ final class GboardExtras {
                         Object self = chain.getThisObject();
                         Composing st = composingState(self);
                         String raw = st.raw != null ? st.raw : currentTypedLetters();
-                        if (raw != null && on(Prefs.PINYIN_DIGIT_RAW, null) && digitTriggerFresh()) {
+                        if (!pinyinDigitDisabled && raw != null
+                                && on(Prefs.PINYIN_DIGIT_RAW, null) && digitTriggerFresh()) {
                             String rewritten = PinyinDigitRewrite.rewrite(text.toString(), raw);
                             if (rewritten != null) {
                                 Object[] args = chain.getArgs().toArray();
@@ -1933,6 +1934,7 @@ final class GboardExtras {
                             } else {
                                 st.raw = null;
                                 st.cjkComposing = !s.isEmpty() && PinyinDigitRewrite.isCjkIdeographs(s);
+                                if (s.isEmpty()) clearTypedLetters();
                             }
                         } else {
                             st.raw = null;
@@ -1950,7 +1952,7 @@ final class GboardExtras {
                     Composing st = composingState(self);
                     String raw = st.raw != null ? st.raw : currentTypedLetters();
                     Method cm = funnelCommitText;
-                    if (cm != null && raw != null && st.cjkComposing
+                    if (!pinyinDigitDisabled && cm != null && raw != null && st.cjkComposing
                             && on(Prefs.PINYIN_DIGIT_RAW, null) && digitTriggerFresh()) {
                         st.raw = null;
                         st.cjkComposing = false;

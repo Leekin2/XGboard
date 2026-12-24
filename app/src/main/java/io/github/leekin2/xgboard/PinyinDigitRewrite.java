@@ -78,4 +78,74 @@ public final class PinyinDigitRewrite {
         }
         return true;
     }
+
+    /**
+     * Tracks raw ASCII letters typed in the current composition. If a long pause (>10s) or
+     * overflow (>32 letters) makes the buffer incomplete, it stays invalidated until {@link #clear()}
+     * so callers skip rewriting instead of committing only part of the typed letters.
+     */
+    static final class RawLetterBuffer {
+        static final long PAUSE_LIMIT_MS = 10_000L;
+        static final int MAX_LEN = 32;
+
+        private final StringBuilder buf = new StringBuilder();
+        private long updatedAtMs;
+        private boolean incomplete;
+
+        synchronized void append(char c, long nowMs) {
+            if (incomplete) {
+                updatedAtMs = nowMs;
+                return;
+            }
+            if (buf.length() > 0 && nowMs - updatedAtMs > PAUSE_LIMIT_MS) {
+                buf.setLength(0);
+                incomplete = true;
+                updatedAtMs = nowMs;
+                return;
+            }
+            if (buf.length() >= MAX_LEN) {
+                buf.setLength(0);
+                incomplete = true;
+                updatedAtMs = nowMs;
+                return;
+            }
+            buf.append(c);
+            updatedAtMs = nowMs;
+        }
+
+        synchronized void pop(long nowMs) {
+            if (incomplete) {
+                updatedAtMs = nowMs;
+                return;
+            }
+            if (buf.length() > 0 && nowMs - updatedAtMs > PAUSE_LIMIT_MS) {
+                buf.setLength(0);
+                incomplete = true;
+                updatedAtMs = nowMs;
+                return;
+            }
+            if (buf.length() > 0) {
+                buf.setLength(buf.length() - 1);
+                updatedAtMs = nowMs;
+            }
+        }
+
+        synchronized String snapshot(long nowMs) {
+            if (incomplete || buf.length() == 0) {
+                return null;
+            }
+            if (nowMs - updatedAtMs > PAUSE_LIMIT_MS) {
+                buf.setLength(0);
+                incomplete = true;
+                return null;
+            }
+            return buf.toString();
+        }
+
+        synchronized void clear() {
+            buf.setLength(0);
+            incomplete = false;
+            updatedAtMs = 0L;
+        }
+    }
 }

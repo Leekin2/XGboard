@@ -74,6 +74,53 @@ public final class PinyinDigitRewriteTest {
         check(!PinyinDigitRewrite.isCjkIdeographs("你好。"), "punctuation is not ideographs");
         check(!PinyinDigitRewrite.isCjkIdeographs("汉a"), "letter is not ideographs");
 
+        // ===== RawLetterBuffer: normal, pause (>10s), overflow (>32) =====
+        PinyinDigitRewrite.RawLetterBuffer buf = new PinyinDigitRewrite.RawLetterBuffer();
+        buf.append('c', 100L);
+        buf.append('e', 200L);
+        buf.append('s', 300L);
+        buf.append('h', 400L);
+        buf.append('i', 500L);
+        eq("ceshi", buf.snapshot(600L), "normal continuous typing");
+
+        // Pause >10s mid-composition: must skip rewrite instead of keeping only "shi".
+        buf.clear();
+        buf.append('c', 100L);
+        buf.append('e', 200L);
+        buf.append('s', 11_300L);
+        buf.append('h', 11_400L);
+        buf.append('i', 11_500L);
+        eq(null, buf.snapshot(11_600L), "pause >10s mid-word invalidates whole buffer");
+        buf.clear();
+        buf.append('x', 12_000L);
+        eq("x", buf.snapshot(12_100L), "clear restores normal tracking after pause");
+
+        // Pause >10s without further typing also skips rewrite.
+        buf.clear();
+        buf.append('c', 100L);
+        buf.append('e', 200L);
+        eq(null, buf.snapshot(11_300L), "snapshot after >10s pause returns null");
+
+        // Exact 32 letters succeeds; 36 letters skips rewrite instead of truncating to 32.
+        buf.clear();
+        for (int i = 0; i < 32; i++) {
+            buf.append((char) ('a' + (i % 26)), 1000L + i * 10L);
+        }
+        eq("abcdefghijklmnopqrstuvwxyzabcdef", buf.snapshot(1500L), "32 letters kept intact");
+        buf.append('g', 1600L);
+        buf.append('h', 1610L);
+        buf.append('i', 1620L);
+        buf.append('j', 1630L);
+        eq(null, buf.snapshot(1700L), "36 letters invalidates buffer instead of truncating");
+        // Backspacing after overflow still cannot recover dropped suffix.
+        for (int i = 0; i < 4; i++) {
+            buf.pop(1800L + i * 10L);
+        }
+        eq(null, buf.snapshot(1900L), "pop after overflow remains invalidated until clear");
+        buf.clear();
+        buf.append('x', 2000L);
+        eq("x", buf.snapshot(2100L), "clear restores normal tracking after overflow");
+
         if (failures > 0) {
             System.out.println("PinyinDigitRewriteTest: " + failures + " FAILURES");
             System.exit(1);
