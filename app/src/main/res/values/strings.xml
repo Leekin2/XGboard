@@ -184,4 +184,20 @@
     <string name="spacebar_style_default">Default Gboard</string>
     <string name="spacebar_style_g_logo">G logo</string>
     <string name="spacebar_style_waveform">Audio waveform</string>
+    <string name="t_translate_ai">Better translation</string>
+    <string name="s_translate_ai">Gemini translates in Gboard\'s Translate box instead of Google Translate. What you type there is sent to it with your own key</string>
+    <string name="translate_key_title">Translation key</string>
+    <string name="translate_key_missing">Not added yet. Google Translate keeps working until then</string>
+    <string name="translate_key_saved" formatted="true">Added (…%1$s)</string>
+    <string name="translate_key_message">Get a free key with your Google account, copy it and paste it here. No card needed. On the free plan Google may use the translated text to improve its products and people there may read it, so don\'t translate secret or personal things with it.</string>
+    <string name="translate_key_get">Get a free key</string>
+    <string name="translate_key_hint">Paste the key</string>
+    <string name="translate_other">Use another service</string>
+    <string name="translate_url_hint">Address (https://…)</string>
+    <string name="translate_model_hint">Model name</string>
+    <string name="save">Save</string>
+    <string name="translate_url_bad">The address must start with https://</string>
+    <string name="translate_link_failed">Could not open the page: aistudio.google.com/apikey</string>
+    <string name="paste">Paste</string>
+    <string name="translate_model_missing">Enter the model name too</string>
 </resources>

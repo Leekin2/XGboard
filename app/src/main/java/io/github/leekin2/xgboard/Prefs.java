@@ -30,6 +30,11 @@ public final class Prefs {
     public static final String EMOJI_KITCHEN = "xgboard_flag_emoji_kitchen";
     public static final String EMOJI_EXTRAS = "xgboard_flag_emoji_extras";
     public static final String TRANSLATE_UNLIMIT = "xgboard_flag_translate_unlimit";
+    /** Gboard's Translate box asks a language model instead of Google Translate. */
+    public static final String TRANSLATE_AI = "xgboard_translate_ai";
+    public static final String TRANSLATE_AI_KEY = "xgboard_translate_ai_key";
+    public static final String TRANSLATE_AI_URL = "xgboard_translate_ai_url";
+    public static final String TRANSLATE_AI_MODEL = "xgboard_translate_ai_model";
     public static final String PIXEL_EXTRAS = "xgboard_flag_pixel_extras";
     public static final String FOLDABLE_SPLIT = "xgboard_flag_foldable_split";
     public static final String SWIPE_DISMISS = "xgboard_swipe_dismiss";

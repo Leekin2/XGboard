@@ -184,4 +184,20 @@
     <string name="spacebar_style_default">原生 Gboard</string>
     <string name="spacebar_style_g_logo">G 标志</string>
     <string name="spacebar_style_waveform">声波图标</string>
+    <string name="t_translate_ai">更好的翻译</string>
+    <string name="s_translate_ai">在 Gboard 翻译框中用 Gemini 代替 Google 翻译。您在那里输入的文字会通过您自己的密钥发送给它</string>
+    <string name="translate_key_title">翻译密钥</string>
+    <string name="translate_key_missing">尚未添加。在此之前继续使用 Google 翻译</string>
+    <string name="translate_key_saved" formatted="true">已添加（…%1$s）</string>
+    <string name="translate_key_message">使用您的 Google 账号获取免费密钥，复制并粘贴到这里，无需银行卡。免费方案下，Google 可能会使用翻译的文字来改进其产品，其人员也可能会阅读，请勿用它翻译机密或私人内容。</string>
+    <string name="translate_key_get">获取免费密钥</string>
+    <string name="translate_key_hint">粘贴密钥</string>
+    <string name="translate_other">使用其他服务</string>
+    <string name="translate_url_hint">地址（https://…）</string>
+    <string name="translate_model_hint">模型名称</string>
+    <string name="save">保存</string>
+    <string name="translate_url_bad">地址必须以 https:// 开头</string>
+    <string name="translate_link_failed">无法打开页面：aistudio.google.com/apikey</string>
+    <string name="paste">粘贴</string>
+    <string name="translate_model_missing">请同时填写模型名称</string>
 </resources>

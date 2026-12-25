@@ -265,6 +265,13 @@ final class GboardExtras {
                     module.error("turkish dictation unavailable", failure);
                 }
             }
+            if (on(Prefs.TRANSLATE_AI, caps)) {
+                try {
+                    hookBetterTranslation(loader, app, stamp, dexkit);
+                } catch (Throwable failure) {
+                    module.error("better translation unavailable", failure);
+                }
+            }
         }
         if (on(Prefs.TRACKPAD, caps)) {
             try {
@@ -409,6 +416,43 @@ final class GboardExtras {
             return forced;
         }
         return result;
+    }
+
+    private void hookBetterTranslation(ClassLoader loader, ApplicationInfo app, String stamp,
+            DexKitHolder dexkit) throws Exception {
+        String dir = app.deviceProtectedDataDir != null ? app.deviceProtectedDataDir : app.dataDir;
+        File cache = new File(dir, "files/xgboard_translator");
+        TranslateEngine engine = new TranslateEngine(module, this::livePrefs, this::resolveContext);
+        try {
+            String[] saved = new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8).split("\n");
+            if (saved.length >= 2 && saved[0].equals(stamp) && saved[1].equals("FAIL")) {
+                throw new IllegalStateException("translator search failed earlier for this Gboard version");
+            }
+            if (saved.length == 2 && saved[0].equals(stamp)) {
+                Class<?> cached = loader.loadClass(saved[1]);
+                engine.install(loader, Collections.singletonList(cached));
+                return;
+            }
+        } catch (IllegalStateException known) {
+            if (String.valueOf(known.getMessage()).contains("failed earlier")) throw known;
+        } catch (Throwable ignored) { }
+        String process = android.app.Application.getProcessName();
+        if (process != null && !process.equals(app.processName != null ? app.processName : app.packageName)) {
+            return;
+        }
+        Class<?> found;
+        try {
+            List<Class<?>> candidates = findClassesUsingStrings(loader, dexkit, Collections.singletonList(
+                    "com/google/android/apps/inputmethod/libs/translate/ThrottledTranslator"));
+            found = engine.install(loader, candidates);
+        } catch (Throwable failure) {
+            String message = String.valueOf(failure.getMessage());
+            if (failure instanceof IllegalStateException && message.startsWith("translator ")) {
+                save(cache, stamp + "\nFAIL\n" + failure);
+            }
+            throw failure instanceof Exception e ? e : new IllegalStateException(failure);
+        }
+        save(cache, stamp + "\n" + found.getName());
     }
 
     /**

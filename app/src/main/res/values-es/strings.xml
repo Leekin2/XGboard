@@ -184,4 +184,20 @@
     <string name="spacebar_style_default">Gboard normal</string>
     <string name="spacebar_style_g_logo">Logo G</string>
     <string name="spacebar_style_waveform">Onda de voz</string>
+    <string name="t_translate_ai">Mejor traducción</string>
+    <string name="s_translate_ai">Gemini traduce en el cuadro de traducción de Gboard en lugar del Traductor de Google. Lo que escribas ahí se le envía con tu propia clave</string>
+    <string name="translate_key_title">Clave de traducción</string>
+    <string name="translate_key_missing">Aún no añadida. Hasta entonces se usa el Traductor de Google</string>
+    <string name="translate_key_saved" formatted="true">Añadida (…%1$s)</string>
+    <string name="translate_key_message">Consigue una clave gratis con tu cuenta de Google, cópiala y pégala aquí. No hace falta tarjeta. En el plan gratuito, Google puede usar el texto traducido para mejorar sus productos y su personal puede leerlo, así que no traduzcas cosas secretas ni personales.</string>
+    <string name="translate_key_get">Conseguir clave gratis</string>
+    <string name="translate_key_hint">Pega la clave</string>
+    <string name="translate_other">Usar otro servicio</string>
+    <string name="translate_url_hint">Dirección (https://…)</string>
+    <string name="translate_model_hint">Nombre del modelo</string>
+    <string name="save">Guardar</string>
+    <string name="translate_url_bad">La dirección debe empezar por https://</string>
+    <string name="translate_link_failed">No se pudo abrir la página: aistudio.google.com/apikey</string>
+    <string name="paste">Pegar</string>
+    <string name="translate_model_missing">Escribe también el nombre del modelo</string>
 </resources>

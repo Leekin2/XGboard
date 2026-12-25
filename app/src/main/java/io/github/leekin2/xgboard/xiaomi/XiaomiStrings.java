@@ -38,6 +38,8 @@ public final class XiaomiStrings {
         put("No voice typing for this keyboard", "لا تتوفر الكتابة الصوتية لهذه اللوحة", "Keine Spracheingabe für diese Tastatur", "Este teclado no tiene dictado por voz", "این صفحه\u200cکلید تایپ صوتی ندارد", "Keyboard ini tidak mendukung ketik suara", "Este teclado não tem digitação por voz", "Эта клавиатура не поддерживает голосовой ввод", "Ця клавіатура не підтримує голосове введення", "Bàn phím này không hỗ trợ nhập bằng giọng nói", "此键盘不支持语音输入", "此鍵盤不支援語音輸入");
         put("Cut all text", "تم قص كل النص", "Gesamter Text ausgeschnitten", "Se cortó todo el texto", "کل متن برش داده شد", "Semua teks dipotong", "Todo o texto recortado", "Весь текст вырезан", "Весь текст вирізано", "Đã cắt toàn bộ văn bản", "已剪切全部文本", "已剪下全部文字");
         put("Copied all text", "تم نسخ كل النص", "Gesamter Text kopiert", "Se copió todo el texto", "کل متن کپی شد", "Semua teks disalin", "Todo o texto copiado", "Весь текст скопирован", "Весь текст скопійовано", "Đã sao chép toàn bộ văn bản", "已复制全部文本", "已複製全部文字");
+        put("Check the translation key in XGboard, Google Translate is used for now", "تحقق من مفتاح الترجمة في XGboard، يتم استخدام ترجمة Google حاليًا", "Übersetzungsschlüssel in XGboard prüfen, vorerst übersetzt Google", "Revisa la clave de traducción en XGboard, por ahora se usa el Traductor de Google", "کلید ترجمه را در XGboard بررسی کنید، فعلاً از Google Translate استفاده می‌شود", "Periksa kunci terjemahan di XGboard, sementara ini Google Terjemahan digunakan", "Verifique a chave de tradução no XGboard, por enquanto o Google Tradutor é usado", "Проверьте ключ перевода в XGboard, пока используется Google Переводчик", "Перевірте ключ перекладу в XGboard, поки що використовується Google Перекладач", "Hãy kiểm tra khóa dịch trong XGboard, tạm thời dùng Google Dịch", "请检查 XGboard 中的翻译密钥，暂时使用 Google 翻译", "請檢查 XGboard 中的翻譯金鑰，暫時使用 Google 翻譯");
+        put("Translation limit reached, Google Translate is used for now", "تم بلوغ حد الترجمة، يتم استخدام ترجمة Google حاليًا", "Übersetzungslimit erreicht, vorerst übersetzt Google", "Límite de traducción alcanzado, por ahora se usa el Traductor de Google", "سقف ترجمه پر شد، فعلاً از Google Translate استفاده می‌شود", "Batas terjemahan tercapai, sementara ini Google Terjemahan digunakan", "Limite de tradução atingido, por enquanto o Google Tradutor é usado", "Лимит перевода исчерпан, пока используется Google Переводчик", "Ліміт перекладу вичерпано, поки що використовується Google Перекладач", "Đã hết lượt dịch, tạm thời dùng Google Dịch", "已达到翻译上限，暂时使用 Google 翻译", "已達翻譯上限，暫時使用 Google 翻譯");
 
         String[][] trPairs = {
                 {"Emoji", "Emoji"}, {"Translate", "Çevir"}, {"Hide keyboard", "Klavyeyi gizle"},
@@ -47,7 +49,9 @@ public final class XiaomiStrings {
                 {"Copy / Paste", "Kopyala / Yapıştır"}, {"Pin", "Sabitle"},
                 {"Unpin", "Sabitlemeyi kaldır"}, {"Settings", "Ayarlar"},
                 {"No voice typing for this keyboard", "Bu klavyede sesle yazma yok"},
-                {"Cut all text", "Tüm metin kesildi"}, {"Copied all text", "Tüm metin kopyalandı"}
+                {"Cut all text", "Tüm metin kesildi"}, {"Copied all text", "Tüm metin kopyalandı"},
+                {"Check the translation key in XGboard, Google Translate is used for now", "XGboard'daki çeviri anahtarını kontrol et, şimdilik Google Çeviri kullanılıyor"},
+                {"Translation limit reached, Google Translate is used for now", "Çeviri sınırı doldu, şimdilik Google Çeviri kullanılıyor"}
         };
         for (String[] pair : trPairs) {
             TR.put(pair[0], pair[1]);

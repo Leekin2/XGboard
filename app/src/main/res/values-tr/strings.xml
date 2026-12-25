@@ -184,4 +184,20 @@
     <string name="spacebar_style_default">Normal Gboard</string>
     <string name="spacebar_style_g_logo">G logosu</string>
     <string name="spacebar_style_waveform">Ses dalgası</string>
+    <string name="t_translate_ai">Daha iyi çeviri</string>
+    <string name="s_translate_ai">Gboard\'ın çeviri kutusunda Google Çeviri yerine Gemini çevirir. Oraya yazdıkların kendi anahtarınla ona gönderilir</string>
+    <string name="translate_key_title">Çeviri anahtarı</string>
+    <string name="translate_key_missing">Henüz eklenmedi. O zamana kadar Google Çeviri çalışır</string>
+    <string name="translate_key_saved" formatted="true">Eklendi (…%1$s)</string>
+    <string name="translate_key_message">Google hesabınla ücretsiz bir anahtar al, kopyala ve buraya yapıştır. Kart gerekmez. Ücretsiz planda Google çevrilen metni ürünlerini geliştirmek için kullanabilir ve çalışanları okuyabilir, gizli veya kişisel şeyleri bununla çevirme.</string>
+    <string name="translate_key_get">Ücretsiz anahtar al</string>
+    <string name="translate_key_hint">Anahtarı yapıştır</string>
+    <string name="translate_other">Başka servis kullan</string>
+    <string name="translate_url_hint">Adres (https://…)</string>
+    <string name="translate_model_hint">Model adı</string>
+    <string name="save">Kaydet</string>
+    <string name="translate_url_bad">Adres https:// ile başlamalı</string>
+    <string name="translate_link_failed">Sayfa açılamadı: aistudio.google.com/apikey</string>
+    <string name="paste">Yapıştır</string>
+    <string name="translate_model_missing">Model adını da yaz</string>
 </resources>
