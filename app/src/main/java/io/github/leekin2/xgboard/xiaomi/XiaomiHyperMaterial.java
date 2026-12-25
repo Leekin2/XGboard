@@ -65,6 +65,14 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class XiaomiHyperMaterial {
     public static final float TOP_CORNER_DP = 22.0f;
 
+    private static final ViewOutlineProvider PILL_OUTLINE = new ViewOutlineProvider() {
+        @Override
+        public void getOutline(View view, Outline outline) {
+            int w = view.getWidth();
+            int h = view.getHeight();
+            outline.setRoundRect(0, 0, w, h, Math.min(w, h) / 2f);
+        }
+    };
     private static final String KEYBOARD_ROOT_TAG = ".keyboard-base-area.keyboard-outline";
     private static final String FLOATING_KEYBOARD_ROOT_TAG = ".keyboard-base-area";
     private static final String INPUT_VIEW_CLASS =
@@ -296,15 +304,37 @@ public final class XiaomiHyperMaterial {
         return false;
     }
 
+    /** True when {@code view} is Gboard's minimized voice-typing pill ({@code WidgetSoftKeyboardView}). */
+    public static boolean isMinimizedBar(View view) {
+        if (view == null || !view.getClass().getName().endsWith("WidgetSoftKeyboardView")) {
+            return false;
+        }
+        int minSide = Math.min(view.getWidth(), view.getHeight());
+        if (minSide <= 0) return false;
+        return minSide <= Math.round(72f * view.getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Gboard's rainbow glow also colors the square corners around the minimized bar. On a solid bar
+     * that hardly shows, next to clear glass it does.
+     */
+    private static void clipBarContent(View bar) {
+        View content = bar instanceof ViewGroup vg && vg.getChildCount() > 0 ? vg.getChildAt(0) : null;
+        if (content == null || content.getOutlineProvider() == PILL_OUTLINE) return;
+        content.setOutlineProvider(PILL_OUTLINE);
+        content.setClipToOutline(true);
+    }
+
     /** True when an active session currently classifies the keyboard as truly floating. */
     public static boolean isFloatingKeyboardActive() {
         Session primary = sPrimarySession.get();
         if (primary != null && primary.active && primary.backdrop() != null) {
-            return !primary.lastDocked;
+            return !primary.lastDocked && !primary.lastMinimizedBar;
         }
         synchronized (SESSIONS) {
             for (Session s : SESSIONS.values()) {
-                if (s != null && s.active && s.backdrop() != null && !s.lastDocked) {
+                if (s != null && s.active && s.backdrop() != null
+                        && !s.lastDocked && !s.lastMinimizedBar) {
                     return true;
                 }
             }
@@ -751,6 +781,7 @@ public final class XiaomiHyperMaterial {
             }
             s.active = false;
             s.coversBottomBar = false;
+            s.lastMinimizedBar = false;
             s.lastPopupVisible = false;
             s.lastHiddenForBehindBar = false;
             s.trackFloatingDrag = false;
@@ -776,7 +807,20 @@ public final class XiaomiHyperMaterial {
         boolean trackFloatingDrag = false;
         boolean topTightened = false;
 
-        if (kbVisible) {
+        boolean minimizedBar = kbVisible && isMinimizedBar(kbRoot);
+        if (minimizedBar) {
+            kbRoot.getLocationInWindow(s.kbLoc);
+            int kbLeft = s.kbLoc[0] - s.decorLoc[0];
+            int kbTop = s.kbLoc[1] - s.decorLoc[1];
+            flatBottom = false;
+            trackFloatingDrag = true;
+            coversBar = false;
+            // It can be dragged partly off the screen, so its size is never cut at the edge.
+            targetLeft = kbLeft;
+            targetTop = kbTop;
+            targetW = kbRoot.getWidth();
+            targetH = kbRoot.getHeight();
+        } else if (kbVisible) {
             kbRoot.getLocationInWindow(s.kbLoc);
             int kbLeft = s.kbLoc[0] - s.decorLoc[0];
             int kbTop = s.kbLoc[1] - s.decorLoc[1];
@@ -863,6 +907,7 @@ public final class XiaomiHyperMaterial {
             }
             s.active = false;
             s.coversBottomBar = false;
+            s.lastMinimizedBar = false;
             s.lastPopupVisible = false;
             s.lastHiddenForBehindBar = false;
             s.trackFloatingDrag = false;
@@ -874,7 +919,9 @@ public final class XiaomiHyperMaterial {
         }
 
         // Cap corner radius on slim physical-keyboard suggestion strips (~44-56dp) to avoid pill distortion.
-        float cornerPx = Math.min(baseCornerPx, targetH * 0.35f);
+        float cornerPx = minimizedBar
+                ? Math.min(targetW, targetH) * 0.5f
+                : Math.min(baseCornerPx, targetH * 0.35f);
         boolean docked = flatBottom;
 
         boolean prevActive = s.active;
@@ -886,7 +933,7 @@ public final class XiaomiHyperMaterial {
         boolean prevDark = s.lastDark;
 
         // Detect REAL active keyboard theme BEFORE zeroing surfaces (fixes white-on-light mismatch).
-        boolean dark = detectActiveDarkMode(kbVisible ? kbRoot : null, s);
+        boolean dark = detectActiveDarkMode(kbVisible && !minimizedBar ? kbRoot : null, s);
         int blurStrength = readBlurStrength(prefs);
         int opacityPct = readOpacityPercent(prefs);
         int radiusPx = computeBlurRadiusPx(decor.getContext(), blurStrength);
@@ -1068,8 +1115,10 @@ public final class XiaomiHyperMaterial {
         }
 
         s.hideShadowOf(kbVisible && !KEYBOARD_ROOT_TAG.equals(kbRoot.getTag()) ? kbRoot : null);
+        if (minimizedBar) clipBarContent(kbRoot);
         s.active = true;
         s.coversBottomBar = coversBar;
+        s.lastMinimizedBar = minimizedBar;
         s.lastPopupVisible = popupVisible;
         sPrimarySession = new WeakReference<>(s);
         if (becameActive || newlyCreated || becameVisible) {
@@ -1670,6 +1719,16 @@ public final class XiaomiHyperMaterial {
                 || tag.contains(".keyboard-top-separator");
     }
 
+    /**
+     * The minimized voice bar swaps its solid background for a rainbow glow while listening. The
+     * glow is Gboard's own see-through drawing and stays; theme colors always come as wrappers.
+     */
+    private static boolean isVoiceGlow(String tag, Drawable bg) {
+        return tag.contains(".widget-keyboard")
+                && bg.getClass().getSuperclass() == Drawable.class
+                && !bg.getClass().getName().startsWith("android.");
+    }
+
     private static boolean isUnsupportedAlphaDrawable(Drawable d) {
         if (d == null) return true;
         String name = d.getClass().getName();
@@ -1825,7 +1884,7 @@ public final class XiaomiHyperMaterial {
         Object tag = view.getTag();
         if (tag instanceof String s && isThemeSurfaceTag(s)) {
             Drawable rawBg = view.getBackground();
-            if (rawBg != null) {
+            if (rawBg != null && !isVoiceGlow(s, rawBg)) {
                 // Snapshot real color BEFORE zeroing alpha for authoritative theme detection.
                 resolveDrawableSolidColor(rawBg);
                 boolean[] changed = {false};
@@ -2137,15 +2196,23 @@ public final class XiaomiHyperMaterial {
         }
         decor.getLocationInWindow(s.decorLoc);
         kbRoot.getLocationInWindow(s.kbLoc);
-        int curLeft = Math.max(0, s.kbLoc[0] - s.decorLoc[0]);
-        int curTop = Math.max(0, s.kbLoc[1] - s.decorLoc[1]);
-        int curW = Math.max(0, Math.min(kbRoot.getWidth(), decor.getWidth() - curLeft));
-        int curH = Math.max(0, Math.min(kbRoot.getHeight(), decor.getHeight() - curTop));
+        int curLeft = s.kbLoc[0] - s.decorLoc[0];
+        int curTop = s.kbLoc[1] - s.decorLoc[1];
+        int curW = kbRoot.getWidth();
+        int curH = kbRoot.getHeight();
+        if (!s.lastMinimizedBar) {
+            curLeft = Math.max(0, curLeft);
+            curTop = Math.max(0, curTop);
+            curW = Math.max(0, Math.min(curW, decor.getWidth() - curLeft));
+            curH = Math.max(0, Math.min(curH, decor.getHeight() - curTop));
+        }
         if (curW <= 0 || curH <= 0) return;
 
         if (Math.abs(curW - s.lastWidth) < 2 && Math.abs(curH - s.lastHeight) < 2) {
-            float dx = curLeft - s.lastLeft;
-            float dy = curTop - s.lastTop;
+            // Measured from where the glass really lies: new bounds only take effect with the next
+            // layout, and until then lastLeft/lastTop are ahead of it (one frame behind the drag).
+            float dx = curLeft - backdrop.getLeft();
+            float dy = curTop - backdrop.getTop();
             if (Math.abs(backdrop.getTranslationX() - dx) >= 0.5f) {
                 backdrop.setTranslationX(dx);
             }
@@ -2177,8 +2244,25 @@ public final class XiaomiHyperMaterial {
         if (found == null) {
             found = findVisibleByTag(decor, FLOATING_KEYBOARD_ROOT_TAG, false, 0);
         }
+        if (found == null) {
+            found = findVisibleMinimizedBar(decor, 0);
+        }
         s.kbRootRef = found != null ? new WeakReference<>(found) : null;
         return found;
+    }
+
+    private static View findVisibleMinimizedBar(View view, int depth) {
+        if (view == null || depth > 20 || view.getVisibility() != View.VISIBLE) return null;
+        if (isMinimizedBar(view) && view.isShown()) {
+            return view;
+        }
+        if (view instanceof ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findVisibleMinimizedBar(vg.getChildAt(i), depth + 1);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     private static View findVisibleByTag(View view, String tag, boolean exact, int depth) {
@@ -2354,6 +2438,7 @@ public final class XiaomiHyperMaterial {
         boolean lastDark;
         boolean lastBlurEnabled = true;
         boolean lastDocked = true;
+        boolean lastMinimizedBar;
         boolean lastPopupVisible;
         boolean lastHiddenForBehindBar;
         boolean lastRimSuppressed;

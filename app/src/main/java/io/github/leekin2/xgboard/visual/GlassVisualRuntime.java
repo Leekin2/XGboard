@@ -31,6 +31,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
 import io.github.leekin2.xgboard.DeviceCapabilities;
@@ -1084,6 +1085,7 @@ public final class GlassVisualRuntime {
         }
 
         View cachedRoot = state.keyboardRoot != null ? state.keyboardRoot.get() : null;
+        refreshCoveredHeaderBases(state);
         if (cfg.liquidKeys) {
             refreshHeaderSlots(state);
             centerHeaderStrip(cachedRoot, state);
@@ -1124,7 +1126,9 @@ public final class GlassVisualRuntime {
                     overlayPanelChanged = true;
                 }
             }
-            if (fp == state.appliedTreeFingerprint && !overlayPanelChanged) {
+            if (fp == state.appliedTreeFingerprint && !overlayPanelChanged
+                    && !(XiaomiHyperMaterial.isMinimizedBar(cachedRoot)
+                            && isDockedKeyboardVisible(inputView))) {
                 return;
             }
             structureChanged = true;
@@ -1182,8 +1186,9 @@ public final class GlassVisualRuntime {
     private static int computeTreeFingerprint(View view, int depth, boolean inHeader, int maxDepth) {
         if (view == null || view.getVisibility() != View.VISIBLE) return 0;
         boolean headerBranch = inHeader
-                || (view.getTag() instanceof String s && s.contains(".keyboard-header-area"))
-                || isAccessPointsBarView(view);
+                || isHeaderArea(view)
+                || isAccessPointsBarView(view)
+                || GlassAddons.isForeignBar(view);
         int h = System.identityHashCode(view);
         if (headerBranch) {
             h = 31 * h + (view.getWidth() > 0 && view.getHeight() > 0 ? 1 : 0);
@@ -1210,6 +1215,7 @@ public final class GlassVisualRuntime {
                         }
                     } else if (headerBranch && isHeaderAddonButton(ch)) {
                         h = 31 * h + System.identityHashCode(ch);
+                        h = 31 * h + (ch.getWidth() > 0 && ch.getHeight() > 0 ? 1 : 0);
                     }
                 }
                 h = 31 * h + visCount;
@@ -1218,7 +1224,7 @@ public final class GlassVisualRuntime {
         return h;
     }
 
-    private static boolean isSuggestionChipHolder(View view) {
+    static boolean isSuggestionChipHolder(View view) {
         return view.getClass().getName().endsWith(".ProactiveSuggestionsHolderView");
     }
 
@@ -1238,6 +1244,20 @@ public final class GlassVisualRuntime {
             if (bar != null && bar.isAttachedToWindow() && bar.isShown()
                     && hasUnstyledVisibleAccessPointItem(bar, 0)) {
                 return true;
+            }
+            for (int i = 0, n = state.waitingButtons.size(); i < n; i++) {
+                View waiting = state.waitingButtons.get(i).get();
+                if (waiting != null && waiting.isAttachedToWindow() && waiting.isShown()
+                        && GlassAddons.hasGraphic(waiting)) {
+                    return true;
+                }
+            }
+            for (int i = 0, n = state.foreignBarStyledViews.size(); i < n; i++) {
+                View styled = state.foreignBarStyledViews.get(i).get();
+                if (styled != null && styled.isAttachedToWindow() && styled.isShown()
+                        && !(styled.getBackground() instanceof GlassKeyDrawable)) {
+                    return true;
+                }
             }
         }
         if (cfg.writingToolsGradient) {
@@ -1306,6 +1326,10 @@ public final class GlassVisualRuntime {
             float density,
             boolean hyperActive,
             SessionState state) {
+        if (XiaomiHyperMaterial.isMinimizedBar(root)) {
+            clearPanelContourOverlay(state);
+            return;
+        }
         int width = root.getWidth();
         int height = root.getHeight();
         boolean isDocked = DOCKED_ROOT_TAG.equals(root.getTag());
@@ -1367,6 +1391,9 @@ public final class GlassVisualRuntime {
         state.targets.clear();
         state.wrapperClearTargets.clear();
         state.headerSlots.clear();
+        state.headerHosts.clear();
+        state.waitingButtons.clear();
+        state.foreignBars.clear();
         state.accessPointsBar = null;
         state.mainHeaderArea = null;
         state.discoveredAccessPointsPanel = null;
@@ -1374,6 +1401,17 @@ public final class GlassVisualRuntime {
         if (inputView != null && inputView != root) {
             collectOverlayPanels(inputView, root, state);
         }
+        try {
+            GlassAddons.TargetSink sink = (v, tag, kind) ->
+                    state.targets.add(new TaggedTarget(v, tag, kind));
+            for (int i = 0, n = state.headerHosts.size(); i < n; i++) {
+                View host = state.headerHosts.get(i).get();
+                if (host != null && host.isAttachedToWindow()) {
+                    GlassAddons.collectUnknownHeaderButtons(
+                            host, KIND_CIRCLE_PILL, sink, state.waitingButtons);
+                }
+            }
+        } catch (Throwable ignored) { }
     }
 
     private static void collectOverlayPanels(View view, View skipSubtree, SessionState state) {
@@ -1431,6 +1469,15 @@ public final class GlassVisualRuntime {
         }
         if (view.getVisibility() != View.VISIBLE) return;
         if (XiaomiHyperMaterial.isBottomBarSubtree(view)) return;
+        if (GlassAddons.isForeignBar(view)) {
+            try {
+                GlassAddons.collectForeignBar(view, view, 0,
+                        KIND_CHIP, KIND_CIRCLE_PILL, KIND_EXTRA_PANEL_SURFACE,
+                        (v, tag, kind) -> state.targets.add(new TaggedTarget(v, tag, kind)));
+                state.foreignBars.add(new WeakReference<>(view));
+            } catch (Throwable ignored) { }
+            return;
+        }
         if (inHeaderArea && isHeaderSlot(view)) {
             state.headerSlots.add(new WeakReference<>(view));
         }
@@ -1456,8 +1503,10 @@ public final class GlassVisualRuntime {
 
         Object rawTag = view.getTag();
         String strTag = rawTag instanceof String s ? s : null;
-        boolean nextInHeader = inHeaderArea
-                || (strTag != null && strTag.contains(".keyboard-header-area"));
+        if (GlassAddons.isHeaderHost(view)) {
+            state.headerHosts.add(new WeakReference<>(view));
+        }
+        boolean nextInHeader = inHeaderArea || isHeaderArea(view);
         boolean nextInBar = inAccessPointsBar || isBar;
         boolean nextInCandidates = inCandidatesArea
                 || (strTag != null && (strTag.startsWith(".candidates-area")
@@ -1476,7 +1525,7 @@ public final class GlassVisualRuntime {
         if ((clsName.endsWith(".AccessPointsBarItemSoftKeyView")
                 || (inAccessPointsBar && !isBar && isSoftKeyWrapper(view)))
                 && !hasKeyDescendant(state.targets, startIndex)
-                && hasVisibleIconDrawable(view)) {
+                && GlassAddons.hasGraphic(view)) {
             state.targets.add(new TaggedTarget(view, ".access-point-bar-item", KIND_CIRCLE_PILL));
             return;
         }
@@ -1492,6 +1541,9 @@ public final class GlassVisualRuntime {
             int kind = classifyTag(tag, view == keyboardRoot);
             if (kind == KIND_ACTION_KEY && view instanceof TextView) {
                 kind = KIND_ACTION_FG;
+            }
+            if (inAccessPointsBar && (kind == KIND_ACTION_KEY || kind == KIND_ACTION_FG)) {
+                kind = 0;
             }
             if (kind != 0) {
                 if (kind == KIND_HIDE_DECOR || kind == KIND_SOFTEN_VOICE_RING
@@ -1824,6 +1876,7 @@ public final class GlassVisualRuntime {
         }
         if (!cfg.glassEnabled) {
             restoreExtraPanelSurfaces(state);
+            restoreCoveredHeaderBases(state);
         }
         if (!cfg.vectorIcons && !cfg.writingToolsGradient) {
             restoreCustomIcons(state);
@@ -1844,6 +1897,7 @@ public final class GlassVisualRuntime {
 
         state.keyBgCanary = null;
         state.accessPointPillCanary = null;
+        state.foreignBarStyledViews.clear();
         state.micIconCanary = null;
         state.entryIconCanary = null;
         state.writingToolsIconCanary = null;
@@ -1858,12 +1912,17 @@ public final class GlassVisualRuntime {
         state.appliedAccessPointsMenuOpen = accessPointsMenuOpen;
         EditorInfo editorInfo = getCurrentEditorInfo();
 
+        boolean isMinimizedBar = XiaomiHyperMaterial.isMinimizedBar(root);
+        int minimizedMaxPillH = isMinimizedBar
+                ? Math.min(root.getHeight(), Math.round(44f * density)) : 0;
         View headerArea = state.mainHeaderArea != null ? state.mainHeaderArea.get() : null;
         int headerHeightPx = (headerArea != null && headerArea.isAttachedToWindow()
                 && headerArea.getHeight() > 0) ? headerArea.getHeight() : 0;
         // 1. Top breathing room (strictly preserving live paddingBottom and slim strips).
         if (cfg.liquidKeys) {
-            applyRootTopBreathingRoom(root, density, isLandscape, state);
+            if (!isMinimizedBar) {
+                applyRootTopBreathingRoom(root, density, isLandscape, state);
+            }
             if (headerArea != null && headerArea.isAttachedToWindow()) {
                 applyHeaderClipSafe(headerArea);
             }
@@ -1980,7 +2039,12 @@ public final class GlassVisualRuntime {
                 case KIND_CIRCLE_PILL: {
                     View pillTarget = resolveCirclePillTarget(v, t.tag, density);
                     if (pillTarget == null) break;
+                    boolean isUnknownBtn = GlassAddons.HEADER_UNKNOWN_BUTTON_TAG.equals(t.tag);
+                    boolean isForeignIcon = GlassAddons.FOREIGN_BAR_ICON_TAG.equals(t.tag);
                     if (cfg.liquidKeys) {
+                        if (isUnknownBtn && isAlreadyStyledUnknownChain(pillTarget, state)) {
+                            break;
+                        }
                         if (isAlreadyClaimedPillChain(pillTarget, claimedPillHosts)) {
                             if (v != pillTarget) {
                                 clearAllBackgroundAndForeground(v, state);
@@ -1989,6 +2053,7 @@ public final class GlassVisualRuntime {
                         }
                         claimedPillHosts.put(pillTarget, Boolean.TRUE);
                         if (HEADER_ADDON_TAG.equals(t.tag)) fitHeaderAddonHeight(pillTarget);
+                        if (isForeignIcon) GlassAddons.levelBarIcon(pillTarget);
                         clearToolbarNestedDrawables(pillTarget, v, t.tag, state);
                         if (pillTarget instanceof ImageView stickyImg
                                 && t.tag.startsWith(".background-icon.for-sticky-mic")
@@ -2003,12 +2068,22 @@ public final class GlassVisualRuntime {
                                 999f, circleLine, circleGlow, GlassKeyDrawable.SPACE_EMBLEM_NONE,
                                 palette, density, isLargeScreen, isLandscape, state);
                         if (pillTarget.getBackground() instanceof GlassKeyDrawable pillGlass) {
-                            int maxH = (headerHeightPx > 0
-                                    && isDescendantOfDeep(pillTarget, headerArea, 10))
-                                    ? headerHeightPx : 0;
+                            int maxH = isMinimizedBar
+                                    ? minimizedMaxPillH
+                                    : ((headerHeightPx > 0
+                                            && isDescendantOfDeep(pillTarget, headerArea, 10))
+                                            ? headerHeightPx : 0);
                             pillGlass.setPillConstraints(maxH, !hasVisibleNonEmptyText(pillTarget));
                             if (isHeaderSlot(pillTarget)) {
                                 watchHeaderSlotFrames(v, pillTarget, state);
+                            }
+                            if (isUnknownBtn) {
+                                state.unknownButtons.put(pillTarget, Boolean.TRUE);
+                            } else if (isForeignIcon) {
+                                try {
+                                    GlassAddons.clearCircleBg(pillTarget, state.clearedCircleBgs);
+                                    state.foreignBarStyledViews.add(new WeakReference<>(pillTarget));
+                                } catch (Throwable ignored) { }
                             }
                         }
                         if (state.accessPointPillCanary == null
@@ -2016,19 +2091,41 @@ public final class GlassVisualRuntime {
                                         || isInsideAccessPointsBar(pillTarget))) {
                             state.accessPointPillCanary = new WeakReference<>(pillTarget);
                         }
+                    } else if (isUnknownBtn || isForeignIcon) {
+                        break;
                     }
-                    if (cfg.vectorIcons || cfg.writingToolsGradient) {
+                    if (!isForeignIcon && (cfg.vectorIcons || cfg.writingToolsGradient)) {
                         applyVectorIconsInScope(pillTarget, root, editorInfo, palette.iconTint,
                                 cfg.vectorIcons, cfg.writingToolsGradient,
                                 lettersUppercase, accessPointsMenuOpen, density, state);
                     }
-                    if (cfg.liquidKeys) {
+                    if (!isForeignIcon && cfg.liquidKeys) {
                         retintActiveHeaderIcons(pillTarget, palette.iconTint, state, 0);
                     }
                     break;
                 }
 
                 case KIND_CHIP:
+                    if (GlassAddons.FOREIGN_BAR_CHIP_TAG.equals(t.tag)) {
+                        if (cfg.liquidKeys) {
+                            try {
+                                int chipFill = GlassAddons.resolveForeignChipFill(v, palette);
+                                // A text field counts as active all the time, so it never lights up.
+                                int activatedFill = chipFill != palette.chipFill || v instanceof EditText
+                                        ? chipFill : palette.modifierActivatedFill;
+                                applyGlassKey(v, GlassKeyDrawable.ROLE_CHIP,
+                                        chipFill, activatedFill,
+                                        999f, keyLine * 0.9f, keyGlow * 0.85f,
+                                        GlassKeyDrawable.SPACE_EMBLEM_NONE, palette, density,
+                                        isLargeScreen, isLandscape, state);
+                                if (v.getBackground() instanceof GlassKeyDrawable chipGlass) {
+                                    chipGlass.updateInset(null);
+                                    state.foreignBarStyledViews.add(new WeakReference<>(v));
+                                }
+                            } catch (Throwable ignored) { }
+                        }
+                        break;
+                    }
                     if (cfg.liquidKeys) {
                         boolean isTextEdit = t.tag.startsWith(".keyboard-textediting-")
                                 || t.tag.startsWith(".background.text-editing-");
@@ -2095,9 +2192,11 @@ public final class GlassVisualRuntime {
                                 || (pillTarget.getParent() instanceof View p
                                         && (p.isSelected() || p.isActivated()));
                         if (pillTarget.getBackground() instanceof GlassKeyDrawable glass) {
-                            int maxH = (headerHeightPx > 0
-                                    && isDescendantOfDeep(pillTarget, headerArea, 10))
-                                    ? headerHeightPx : 0;
+                            int maxH = isMinimizedBar
+                                    ? minimizedMaxPillH
+                                    : ((headerHeightPx > 0
+                                            && isDescendantOfDeep(pillTarget, headerArea, 10))
+                                            ? headerHeightPx : 0);
                             glass.setPillConstraints(maxH, !hasVisibleNonEmptyText(pillTarget));
                             glass.setState(pillTarget.getDrawableState());
                             glass.setForceActivated(active);
@@ -2160,7 +2259,15 @@ public final class GlassVisualRuntime {
         }
         if (cfg.liquidKeys) {
             clearUnclaimedHeaderSlots(state);
+            try {
+                restoreUnclaimedUnknownButtons(state);
+            } catch (Throwable ignored) { }
             refreshHeaderSlots(state);
+        }
+        if (cfg.glassEnabled) {
+            try {
+                updateCoveredHeaderBases(state);
+            } catch (Throwable ignored) { }
         }
         claimedPillHosts.clear();
     }
@@ -3246,12 +3353,18 @@ public final class GlassVisualRuntime {
     // ---- Pill Target Resolution & Background Hygiene ----
 
     private static View resolveCirclePillTarget(View iconOrPill, String tag, float density) {
+        if (GlassAddons.FOREIGN_BAR_ICON_TAG.equals(tag)) {
+            return iconOrPill;
+        }
         // Gboard draws these keys (toolbox, Rambler close, Writing Tools pencil, dictation exit and
         // info) on a 34dp inner frame, while the mic and access points get glass on their full slot.
         // Always claim the header SoftKeyView so every circle matches and none are stacked.
         View headerSlot = findHeaderSlot(iconOrPill);
         if (headerSlot != null && !hasVisibleNonEmptyText(headerSlot)) {
             return headerSlot;
+        }
+        if (GlassAddons.HEADER_UNKNOWN_BUTTON_TAG.equals(tag)) {
+            return iconOrPill;
         }
         View scan = iconOrPill;
         for (int depth = 0; depth < 6 && scan != null; depth++) {
@@ -3381,7 +3494,7 @@ public final class GlassVisualRuntime {
     }
 
     /** Header keys whose content Gboard swaps between modes; their circle belongs on the key itself. */
-    private static boolean isHeaderSlot(View view) {
+    static boolean isHeaderSlot(View view) {
         if (!(view instanceof ViewGroup)) return false;
         String id = GlassVectorIcons.resolveResEntryName(view);
         return "key_pos_header_access_points_menu".equals(id)
@@ -3439,35 +3552,23 @@ public final class GlassVisualRuntime {
         }
     }
 
-    /**
-     * Matches close buttons that third-party Gboard patches add straight into the header, such as
-     * the "cancel dictation" × that Rambler Enhancements puts next to the minimize key. These are
-     * plain self-drawing Views without an id or tag, so only class, place and label identify them.
-     */
+    /** The toolbar, the header of a panel, or the minimized voice bar with the same kind of keys. */
+    private static boolean isHeaderArea(View view) {
+        return (view.getTag() instanceof String s && s.contains(".keyboard-header-area"))
+                || XiaomiHyperMaterial.isMinimizedBar(view);
+    }
+
+    /** Matches standalone clickable leaf buttons added directly into a header host. */
     private static boolean isHeaderAddonButton(View view) {
-        if (view == null || view instanceof ViewGroup || !view.isClickable()) return false;
-        String cls = view.getClass().getName();
-        if (cls.endsWith(".RamblerCloseButton")) return true;
-        if (cls.indexOf('.') < 0 || cls.startsWith("android.") || cls.startsWith("androidx.")
-                || cls.startsWith("com.google.")
-                || !(view.getParent() instanceof View parent)
-                || !(parent.getTag() instanceof String parentTag)
-                || !parentTag.contains(".keyboard-header-area")) {
-            return false;
-        }
-        int max = Math.round(60f * view.getResources().getDisplayMetrics().density);
-        int w = view.getWidth();
-        int h = view.getHeight();
-        return w > 0 && h > 0 && w <= max && h <= max && hasCloseOrClearHint(view, null);
+        return GlassAddons.isAddonButton(view);
     }
 
     /**
-     * That × has a fixed 44dp height. Landscape and shortened headers are lower than that, which
-     * would leave it below the other keys with a slightly larger circle.
+     * Add-on header buttons often use a fixed 44dp height. Landscape and shortened headers are
+     * lower than that, which would leave them below the other keys with a slightly larger circle.
      */
     private static void fitHeaderAddonHeight(View button) {
-        if (!button.getClass().getName().endsWith(".RamblerCloseButton")
-                || !(button.getParent() instanceof View header)) {
+        if (!(button.getParent() instanceof View header)) {
             return;
         }
         ViewGroup.LayoutParams lp = button.getLayoutParams();
@@ -3478,6 +3579,137 @@ public final class GlassVisualRuntime {
         button.setLayoutParams(lp);
         // The layout pass comes after this frame; resize now so the first frame is right too.
         button.setBottom(button.getTop() + height);
+    }
+
+    private static boolean isGlassDrawable(Drawable d) {
+        return d instanceof GlassKeyDrawable || d instanceof GlassActionKeyDrawable;
+    }
+
+    private static boolean isAlreadyStyledUnknownChain(View target, SessionState state) {
+        if (isGlassDrawable(target.getBackground()) && !state.unknownButtons.containsKey(target)) {
+            return true;
+        }
+        ViewParent p = target.getParent();
+        for (int depth = 0; depth < 12 && p instanceof View pv; depth++) {
+            if (isGlassDrawable(pv.getBackground())) {
+                return true;
+            }
+            if (GlassAddons.isHeaderHost(pv)) {
+                break;
+            }
+            p = pv.getParent();
+        }
+        return hasGlassDescendant(target, 0);
+    }
+
+    private static boolean hasGlassDescendant(View view, int depth) {
+        if (!(view instanceof ViewGroup vg) || depth >= 8) return false;
+        for (int i = 0, c = vg.getChildCount(); i < c; i++) {
+            View child = vg.getChildAt(i);
+            if (isGlassDrawable(child.getBackground())) {
+                return true;
+            }
+            if (hasGlassDescendant(child, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void restoreUnclaimedUnknownButtons(SessionState state) {
+        if (state.unknownButtons.isEmpty()) return;
+        Iterator<Map.Entry<View, Boolean>> it = state.unknownButtons.entrySet().iterator();
+        while (it.hasNext()) {
+            View v = it.next().getKey();
+            if (v == null) {
+                it.remove();
+                continue;
+            }
+            if (state.claimedPillHosts.containsKey(v)) continue;
+            try {
+                Drawable cur = v.getBackground();
+                if (cur instanceof GlassKeyDrawable gl
+                        && gl.getRole() == GlassKeyDrawable.ROLE_CIRCLE_PILL) {
+                    Drawable orig = state.replacedBackgrounds.remove(v);
+                    v.setBackground(gl.getOriginal() != null ? gl.getOriginal() : orig);
+                    if (state.replacedForegrounds.containsKey(v)) {
+                        v.setForeground(state.replacedForegrounds.remove(v));
+                    }
+                    if (state.originalBackgroundTints.containsKey(v)) {
+                        v.setBackgroundTintList(state.originalBackgroundTints.remove(v));
+                    }
+                }
+            } catch (Throwable ignored) { }
+            it.remove();
+        }
+    }
+
+    private static void updateCoveredHeaderBases(SessionState state) {
+        refreshCoveredHeaderBases(state);
+        for (int i = 0, n = state.foreignBars.size(); i < n; i++) {
+            View bar = state.foreignBars.get(i).get();
+            if (!GlassAddons.isForeignBarCoveringHost(bar)) continue;
+            if (!(bar.getParent() instanceof ViewGroup host)) continue;
+            for (int c = 0, count = host.getChildCount(); c < count; c++) {
+                View base = host.getChildAt(c);
+                if (base != bar && !GlassAddons.isForeignBar(base)) {
+                    hideCoveredHeaderBase(bar, base, state);
+                }
+            }
+        }
+    }
+
+    private static void hideCoveredHeaderBase(View bar, View base, SessionState state) {
+        List<CoveredHeader> list = state.coveredHeaders;
+        for (int i = 0, n = list.size(); i < n; i++) {
+            CoveredHeader entry = list.get(i);
+            if (entry.base.get() == base) {
+                if (entry.bar.get() != bar) {
+                    list.set(i, new CoveredHeader(bar, base, entry.origAlpha));
+                }
+                if (base.getAlpha() != 0f) {
+                    base.setAlpha(0f);
+                }
+                return;
+            }
+        }
+        float origAlpha = base.getAlpha();
+        list.add(new CoveredHeader(bar, base, origAlpha));
+        if (origAlpha != 0f) {
+            base.setAlpha(0f);
+        }
+    }
+
+    private static void refreshCoveredHeaderBases(SessionState state) {
+        List<CoveredHeader> list = state.coveredHeaders;
+        if (list.isEmpty()) return;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            CoveredHeader entry = list.get(i);
+            View bar = entry.bar.get();
+            if (!GlassAddons.isForeignBarCoveringHost(bar)) {
+                View base = entry.base.get();
+                if (base != null) {
+                    try {
+                        base.setAlpha(entry.origAlpha);
+                    } catch (Throwable ignored) { }
+                }
+                list.remove(i);
+            }
+        }
+    }
+
+    private static void restoreCoveredHeaderBases(SessionState state) {
+        List<CoveredHeader> list = state.coveredHeaders;
+        if (list.isEmpty()) return;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            View base = list.get(i).base.get();
+            if (base != null) {
+                try {
+                    base.setAlpha(list.get(i).origAlpha);
+                } catch (Throwable ignored) { }
+            }
+        }
+        list.clear();
     }
 
     private static boolean isAlreadyClaimedPillChain(View candidate, Map<View, Boolean> claimed) {
@@ -3894,7 +4126,7 @@ public final class GlassVisualRuntime {
             }
             if (ch.getClass().getName().endsWith(".AccessPointsBarItemSoftKeyView")
                     || isSoftKeyWrapper(ch)) {
-                if (!(ch.getBackground() instanceof GlassKeyDrawable) && hasVisibleIconDrawable(ch)) {
+                if (!(ch.getBackground() instanceof GlassKeyDrawable) && GlassAddons.hasGraphic(ch)) {
                     return true;
                 }
             } else if (ch instanceof ViewGroup sub) {
@@ -4070,9 +4302,26 @@ public final class GlassVisualRuntime {
         View docked = findVisibleByTag(scope, DOCKED_ROOT_TAG);
         if (docked != null) return docked;
         View floating = findVisibleByTag(scope, FLOATING_ROOT_TAG);
-        // The floating keyboard is not part of the input view: Gboard hides that one and shows the
-        // floating one next to it, in the same window.
-        return floating != null ? floating : findVisibleByTag(scope.getRootView(), FLOATING_ROOT_TAG);
+        if (floating != null) return floating;
+        // The floating keyboard and minimized voice pill sit outside the input view, in the same window.
+        View windowRoot = scope.getRootView();
+        floating = findVisibleByTag(windowRoot, FLOATING_ROOT_TAG);
+        if (floating != null) return floating;
+        return findVisibleMinimizedBar(windowRoot, 0);
+    }
+
+    private static View findVisibleMinimizedBar(View view, int depth) {
+        if (view == null || depth > 20 || view.getVisibility() != View.VISIBLE) return null;
+        if (XiaomiHyperMaterial.isMinimizedBar(view) && view.isShown()) {
+            return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0, c = group.getChildCount(); i < c; i++) {
+                View match = findVisibleMinimizedBar(group.getChildAt(i), depth + 1);
+                if (match != null) return match;
+            }
+        }
+        return null;
     }
 
     /** True while the keyboard sits at the bottom of the screen; false while it floats. */
@@ -4371,6 +4620,10 @@ public final class GlassVisualRuntime {
         }
 
         restoreTabContentTints(state);
+        GlassAddons.restoreCircleBgs(state.clearedCircleBgs);
+        state.unknownButtons.clear();
+        state.waitingButtons.clear();
+        state.foreignBarStyledViews.clear();
 
         Iterator<Map.Entry<View, Boolean>> managedIt = state.managedViews.entrySet().iterator();
         while (managedIt.hasNext()) {
@@ -4474,6 +4727,8 @@ public final class GlassVisualRuntime {
         clearSpaceLogoOverlays(state);
         restoreRootTopPadding(state);
         restoreExtraPanelSurfaces(state);
+        restoreCoveredHeaderBases(state);
+        GlassAddons.restoreCircleBgs(state.clearedCircleBgs);
 
         for (Map.Entry<View, Drawable> e : state.replacedBackgrounds.entrySet()) {
             try {
@@ -4576,6 +4831,11 @@ public final class GlassVisualRuntime {
         state.managedViews.clear();
         state.actionManagedViews.clear();
         state.claimedPillHosts.clear();
+        state.unknownButtons.clear();
+        state.waitingButtons.clear();
+        state.headerHosts.clear();
+        state.foreignBars.clear();
+        state.foreignBarStyledViews.clear();
         state.keyBgCanary = null;
         state.accessPointPillCanary = null;
         state.micIconCanary = null;
@@ -4640,6 +4900,18 @@ public final class GlassVisualRuntime {
         }
     }
 
+    private static final class CoveredHeader {
+        final WeakReference<View> bar;
+        final WeakReference<View> base;
+        final float origAlpha;
+
+        CoveredHeader(View bar, View base, float origAlpha) {
+            this.bar = new WeakReference<>(bar);
+            this.base = new WeakReference<>(base);
+            this.origAlpha = origAlpha;
+        }
+    }
+
     private static final class SessionState {
         final WeakReference<View> observedInputView;
         final List<TaggedTarget> targets = new ArrayList<>(64);
@@ -4647,8 +4919,15 @@ public final class GlassVisualRuntime {
         final Map<View, Boolean> claimedPillHosts = new IdentityHashMap<>();
         final List<WeakReference<View>> headerSlots = new ArrayList<>(3);
         final List<WeakReference<View>> headerSlotFrames = new ArrayList<>(8);
+        final List<WeakReference<View>> headerHosts = new ArrayList<>(4);
+        final List<WeakReference<View>> waitingButtons = new ArrayList<>(GlassAddons.MAX_WAITING_BUTTONS);
+        final List<WeakReference<View>> foreignBars = new ArrayList<>(4);
+        final List<WeakReference<View>> foreignBarStyledViews = new ArrayList<>(16);
+        final List<CoveredHeader> coveredHeaders = new ArrayList<>(2);
 
         // All view-keyed maps are WeakHashMap so recycled Gboard views are never pinned in memory.
+        final Map<View, Boolean> unknownButtons = new WeakHashMap<>();
+        final Map<View, Integer> clearedCircleBgs = new WeakHashMap<>();
         final Map<View, Integer> originalTopPaddings = new WeakHashMap<>();
         final Map<View, Float> originalAlphas = new WeakHashMap<>();
         final Map<View, ColorStateList> originalBackgroundTints = new WeakHashMap<>();

@@ -3,6 +3,7 @@ package io.github.leekin2.xgboard.visual;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
+import io.github.leekin2.xgboard.xiaomi.XiaomiHyperMaterial;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
@@ -37,6 +38,10 @@ public final class GlassVisualHooks {
     };
     private static final String ACCESS_POINTS_PANEL_CLASS =
             "com.google.android.libraries.inputmethod.accesspoint.widget.AccessPointsPanelV2";
+    private static final String SHADOWED_VIEW_CLASS =
+            "com.google.android.libraries.inputmethod.widgets.ShadowedSoftKeyboardView";
+    private static final String MINIMIZED_BAR_CLASS =
+            "com.google.android.libraries.inputmethod.companionwidget.widget.WidgetSoftKeyboardView";
 
     // Non-app package byte (0x6e) avoids Gboard's 0x7f R.id space and GboardExtras' 0x6e0b5a01..05.
     private static final int TAG_INPUT_VIEW_WATCHED = 0x6e0b5a10;
@@ -57,11 +62,13 @@ public final class GlassVisualHooks {
         boolean softKeyPressHooked = hookSoftKeyView(xposed, loader, hooked);
         int popupCount = hookPopupViews(xposed, loader, hooked);
         boolean panelReady = hookAccessPointsPanel(xposed, loader, hooked);
+        boolean barShadowHooked = hookMinimizedBarShadow(xposed, loader, hooked);
 
         String summary = "visual hooks ready: input=" + inputReady
                 + ", softKeyPress=" + softKeyPressHooked
                 + ", popups=" + popupCount
-                + ", panel=" + panelReady;
+                + ", panel=" + panelReady
+                + ", barShadow=" + barShadowHooked;
         Log.i(TAG, summary);
         try { xposed.log(Log.INFO, TAG, summary); } catch (Throwable ignored) { }
     }
@@ -288,6 +295,39 @@ public final class GlassVisualHooks {
             return ctors > 0;
         } catch (Throwable failure) {
             logWarn(xposed, "visual AccessPointsPanelV2 hook skipped", failure);
+            return false;
+        }
+    }
+
+    /**
+     * The minimized voice bar paints a soft shadow behind itself, meant for a solid body. On glass it
+     * would fill the whole bar with grey. The bar asks one overridable method for its shadow and
+     * draws none when that returns null.
+     */
+    private static boolean hookMinimizedBarShadow(
+            XposedInterface xposed, ClassLoader loader, Set<Executable> hooked) {
+        try {
+            Class<?> base = Class.forName(SHADOWED_VIEW_CLASS, false, loader);
+            Class<?> bar = Class.forName(MINIMIZED_BAR_CLASS, false, loader);
+            int count = 0;
+            for (Method declared : base.getDeclaredMethods()) {
+                if (!Modifier.isProtected(declared.getModifiers()) || declared.getParameterCount() != 0
+                        || declared.getReturnType().isPrimitive()) {
+                    continue;
+                }
+                Method shadow = findNonAndroidMethod(bar, declared.getName());
+                if (shadow == null || shadow.getReturnType() != declared.getReturnType()
+                        || !hooked.add(shadow)) {
+                    continue;
+                }
+                doHook(xposed, shadow, chain -> chain.getThisObject() instanceof View v
+                        && XiaomiHyperMaterial.isMinimizedBar(v) && XiaomiHyperMaterial.isActive(v)
+                        ? null : chain.proceed());
+                count++;
+            }
+            return count > 0;
+        } catch (Throwable failure) {
+            logWarn(xposed, "visual minimized bar hook skipped", failure);
             return false;
         }
     }

@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ImageView;
 import android.widget.TextView;
+import io.github.leekin2.xgboard.xiaomi.XiaomiHyperMaterial;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.IdentityHashMap;
@@ -203,7 +204,7 @@ public final class GlassVectorIcons {
             boolean lettersUppercase,
             boolean writingToolsGradient,
             boolean accessPointsMenuOpen) {
-        if (iv == null) return ICON_NONE;
+        if (iv == null || XiaomiHyperMaterial.isMinimizedBar(keyboardRoot)) return ICON_NONE;
 
         String tag = readTag(iv);
         if (tag.contains(".background-icon") || tag.contains(".for-voice-animation")
