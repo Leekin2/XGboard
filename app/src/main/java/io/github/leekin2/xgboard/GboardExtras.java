@@ -45,6 +45,8 @@ final class GboardExtras {
     private final SharedPreferences prefs;
     private volatile WeakReference<InputMethodService> activeIme = new WeakReference<>(null);
     private volatile boolean setAdaptErrorLogged;
+    private volatile VoiceBar voiceBar;
+    private volatile QuickActions quickActions;
 
     GboardExtras(XGboardModule module, SharedPreferences prefs) {
         this.module = module;
@@ -62,17 +64,29 @@ final class GboardExtras {
     void onWindowShown(InputMethodService ime) {
         attachIme(ime);
         refreshPadding();
+        VoiceBar vb = voiceBar;
+        if (vb != null) vb.onWindowShown();
+        QuickActions qa = quickActions;
+        if (qa != null) qa.onWindowShown(ime);
     }
 
     void onStartInput(boolean restarting) {
         PinyinKeys p = pinyin;
         if (p != null) p.onStartInput(restarting);
+        VoiceBar vb = voiceBar;
+        if (vb != null) vb.onStartInput(restarting);
+        QuickActions qa = quickActions;
+        if (qa != null) qa.onStartInput(restarting);
     }
 
     void onWindowHidden() {
         shiftHeld = false;
         PinyinKeys p = pinyin;
         if (p != null) p.onWindowHidden();
+        VoiceBar vb = voiceBar;
+        if (vb != null) vb.onWindowHidden();
+        QuickActions qa = quickActions;
+        if (qa != null) qa.onWindowHidden();
     }
 
     private Context resolveContext() {
@@ -166,7 +180,10 @@ final class GboardExtras {
                 flags.put("handle_fallback_inside_sd_stack", Boolean.FALSE);
             }
         }
-        if (on(Prefs.RAMBLER, caps)) {
+        boolean rambler = on(Prefs.RAMBLER, caps);
+        boolean ramblerMinimize = rambler && on(Prefs.RAMBLER_MINIMIZE, caps);
+        boolean ramblerPause = rambler && on(Prefs.RAMBLER_PAUSE, caps);
+        if (rambler) {
             // Natural voice dictation (Rambler): keep only safe flags; omit
             // enable_hide_rambler_al_idling_state and filter_rambler_contributed_input_view_session
             // which leave keyboard root invisible with only the bottom bar stuck on screen.
@@ -179,8 +196,8 @@ final class GboardExtras {
                 flags.put(f, Boolean.TRUE);
             }
             flags.put("ad_activation_type", 2L);
-            // Keep Rambler's own toolbar enabled so accessory/listening mode renders visibly on 18.8.4+.
-            flags.put("enable_rambler_al_toolbar", Boolean.TRUE);
+            // Gboard only offers its minimize key and the small bar when this flag is off (Google's default).
+            flags.put("enable_rambler_al_toolbar", ramblerMinimize ? Boolean.FALSE : Boolean.TRUE);
             flags.put("agentic_dictation_enable_proactive_parallel_asr", Boolean.FALSE);
             if (on(Prefs.RAMBLER_VERBATIM, caps)) {
                 flags.put("jetson_lite_skip_cleanup_byte_threshold", Long.MAX_VALUE);
@@ -271,6 +288,36 @@ final class GboardExtras {
                 } catch (Throwable failure) {
                     module.error("better translation unavailable", failure);
                 }
+            }
+            BarTouch sharedBarTouch = null;
+            boolean wantVoiceBar = rambler && (ramblerMinimize || ramblerPause);
+            boolean wantQuickActions = on(Prefs.QUICK_ACTIONS, caps);
+            if (wantVoiceBar || wantQuickActions) {
+                sharedBarTouch = new BarTouch(module, loader);
+            }
+            if (wantVoiceBar) {
+                try {
+                    VoiceBar vb = new VoiceBar(module, key -> on(key, null), ramblerMinimize, sharedBarTouch);
+                    if (vb.install(loader, app, stamp, dexkit::open, dexkit::bridgeType)) {
+                        voiceBar = vb;
+                    }
+                } catch (Throwable failure) {
+                    module.error("voice bar buttons unavailable", failure);
+                }
+            }
+            if (wantQuickActions) {
+                try {
+                    QuickActions qa = new QuickActions(module, key -> on(key, null), this::livePrefs, sharedBarTouch);
+                    if (qa.install(loader)) {
+                        quickActions = qa;
+                    }
+                } catch (Throwable failure) {
+                    module.error("quick actions unavailable", failure);
+                }
+            }
+            if (voiceBar != null && quickActions != null) {
+                QuickActions qa = quickActions;
+                voiceBar.setOnListening(qa::closeRow);
             }
         }
         if (on(Prefs.TRACKPAD, caps)) {

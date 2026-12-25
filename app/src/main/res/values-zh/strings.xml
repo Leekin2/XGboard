@@ -101,6 +101,10 @@
     <string name="s_adv_voice">Pixel 语音输入：自动标点、语音编辑、长时听写</string>
     <string name="t_rambler">自然语音听写（Rambler）</string>
     <string name="s_rambler">自然说话时自动整理和语音编辑</string>
+    <string name="t_rambler_minimize">收起与取消按钮</string>
+    <string name="s_rambler_minimize">缩小语音栏以留出屏幕空间，并添加独立的取消按钮</string>
+    <string name="t_rambler_pause">暂停按钮</string>
+    <string name="s_rambler_pause">暂停听写以便稍后继续，此前说的内容会立即上屏</string>
     <string name="t_rambler_verbatim">逐字听写模式</string>
     <string name="s_rambler_verbatim">原样保留说出的内容，不自动改写</string>
     <string name="t_emoji_kitchen">Emoji Kitchen 浏览</string>
@@ -186,10 +190,12 @@
     <string name="spacebar_style_waveform">声波图标</string>
     <string name="t_translate_ai">更好的翻译</string>
     <string name="s_translate_ai">在 Gboard 翻译框中用 Gemini 代替 Google 翻译。您在那里输入的文字会通过您自己的密钥发送给它</string>
-    <string name="translate_key_title">翻译密钥</string>
-    <string name="translate_key_missing">尚未添加。在此之前继续使用 Google 翻译</string>
+    <string name="t_quick_actions">快捷操作按钮 (✦)</string>
+    <string name="s_quick_actions">在工具栏添加 ✦：一键纠错、精简、改写语气或翻译所写内容。文本会通过您自己的密钥发送给 Google Gemini</string>
+    <string name="translate_key_title">Gemini 密钥</string>
+    <string name="translate_key_missing">尚未添加</string>
     <string name="translate_key_saved" formatted="true">已添加（…%1$s）</string>
-    <string name="translate_key_message">使用您的 Google 账号获取免费密钥，复制并粘贴到这里，无需银行卡。免费方案下，Google 可能会使用翻译的文字来改进其产品，其人员也可能会阅读，请勿用它翻译机密或私人内容。</string>
+    <string name="translate_key_message">使用您的 Google 账号获取免费密钥，复制并粘贴到这里，无需银行卡。免费方案下，Google 可能会使用您发送的文字来改进其产品，其人员也可能会阅读，请勿用它发送机密或私人内容。</string>
     <string name="translate_key_get">获取免费密钥</string>
     <string name="translate_key_hint">粘贴密钥</string>
     <string name="translate_other">使用其他服务</string>

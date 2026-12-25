@@ -101,6 +101,10 @@
     <string name="s_adv_voice">Pixel\'s voice typing with automatic punctuation, voice editing and long dictation</string>
     <string name="t_rambler">Natural voice dictation (Rambler)</string>
     <string name="s_rambler">Speak naturally with automatic cleanup and voice editing</string>
+    <string name="t_rambler_minimize">Minimize and cancel buttons</string>
+    <string name="s_rambler_minimize">Shrinks the voice bar so the screen stays free, and adds a separate cancel button</string>
+    <string name="t_rambler_pause">Pause button</string>
+    <string name="s_rambler_pause">Pause dictation and carry on later. What you said so far is written right away</string>
     <string name="t_rambler_verbatim">Verbatim dictation mode</string>
     <string name="s_rambler_verbatim">Keeps spoken words as-is without automatic rephrasing</string>
     <string name="t_emoji_kitchen">Emoji Kitchen browse</string>
@@ -186,10 +190,12 @@
     <string name="spacebar_style_waveform">Audio waveform</string>
     <string name="t_translate_ai">Better translation</string>
     <string name="s_translate_ai">Gemini translates in Gboard\'s Translate box instead of Google Translate. What you type there is sent to it with your own key</string>
-    <string name="translate_key_title">Translation key</string>
-    <string name="translate_key_missing">Not added yet. Google Translate keeps working until then</string>
+    <string name="t_quick_actions">Quick actions button (✦)</string>
+    <string name="s_quick_actions">Adds ✦ to the toolbar: fixes, shortens, rewrites or translates what you typed with one tap. The text goes to Google Gemini with your own key</string>
+    <string name="translate_key_title">Gemini key</string>
+    <string name="translate_key_missing">Not added yet</string>
     <string name="translate_key_saved" formatted="true">Added (…%1$s)</string>
-    <string name="translate_key_message">Get a free key with your Google account, copy it and paste it here. No card needed. On the free plan Google may use the translated text to improve its products and people there may read it, so don\'t translate secret or personal things with it.</string>
+    <string name="translate_key_message">Get a free key with your Google account, copy it and paste it here. No card needed. On the free plan Google may use the text you send with it to improve its products and people there may read it, so don\'t send secret or personal things with it.</string>
     <string name="translate_key_get">Get a free key</string>
     <string name="translate_key_hint">Paste the key</string>
     <string name="translate_other">Use another service</string>

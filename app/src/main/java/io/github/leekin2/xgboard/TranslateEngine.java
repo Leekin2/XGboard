@@ -258,16 +258,24 @@ final class TranslateEngine implements TranslateFlow.Host {
         return SystemClock.elapsedRealtime();
     }
 
-    @Override
-    public TranslateClient.Config config() {
+    static TranslateClient.Config readConfig(SharedPreferences p) {
+        if (p == null) return null;
         try {
-            SharedPreferences p = prefsSupplier.get();
-            if (p == null) return null;
-            if (!p.getBoolean(Prefs.TRANSLATE_AI, false)) return null;
             String key = p.getString(Prefs.TRANSLATE_AI_KEY, "");
             String url = p.getString(Prefs.TRANSLATE_AI_URL, "");
             String model = p.getString(Prefs.TRANSLATE_AI_MODEL, "");
             return TranslateClient.Config.of(true, key, url, model);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Override
+    public TranslateClient.Config config() {
+        try {
+            SharedPreferences p = prefsSupplier.get();
+            if (p == null || !p.getBoolean(Prefs.TRANSLATE_AI, false)) return null;
+            return readConfig(p);
         } catch (Throwable ignored) {
             return null;
         }

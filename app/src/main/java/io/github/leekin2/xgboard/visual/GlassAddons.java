@@ -149,8 +149,9 @@ final class GlassAddons {
     }
 
     private static boolean isExcludedGraphicTag(String tag) {
+        // The microphone of the idle small voice bar is an icon that also carries the ripple tag.
         return tag.contains(".background-icon")
-                || tag.contains("ripple")
+                || (tag.contains("ripple") && !tag.startsWith(".icon"))
                 || tag.contains(".divider")
                 || tag.contains(".for-voice-animation")
                 || tag.contains(".for-voice-ring")

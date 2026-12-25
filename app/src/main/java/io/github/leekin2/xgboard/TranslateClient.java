@@ -286,13 +286,17 @@ final class TranslateClient {
     }
 
     static String buildRequestBody(Config c, String model, String text, String source, String target) {
+        return buildRequestBody(c, model, systemPrompt(source, target), text);
+    }
+
+    static String buildRequestBody(Config c, String model, String system, String text) {
         try {
             JSONObject root = new JSONObject();
             root.put("model", model);
             JSONArray messages = new JSONArray();
             messages.put(new JSONObject()
                     .put("role", "system")
-                    .put("content", systemPrompt(source, target)));
+                    .put("content", system == null ? "" : system));
             messages.put(new JSONObject()
                     .put("role", "user")
                     .put("content", text == null ? "" : text));
@@ -311,11 +315,15 @@ final class TranslateClient {
     }
 
     static Reply ask(Config c, String model, String text, String source, String target, Call call) {
+        return ask(c, model, systemPrompt(source, target), text, READ_TIMEOUT_MS, call);
+    }
+
+    static Reply ask(Config c, String model, String system, String text, int readTimeoutMs, Call call) {
         if (c == null || model == null || model.isEmpty()) return Reply.failed();
         if (call != null && call.isCancelled()) return Reply.cancelled();
 
         String src = text == null ? "" : text;
-        byte[] payload = buildRequestBody(c, model, src, source, target).getBytes(StandardCharsets.UTF_8);
+        byte[] payload = buildRequestBody(c, model, system, src).getBytes(StandardCharsets.UTF_8);
 
         HttpURLConnection conn = null;
         boolean keepConnection = false;
@@ -328,7 +336,7 @@ final class TranslateClient {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setReadTimeout(readTimeoutMs > 0 ? readTimeoutMs : READ_TIMEOUT_MS);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");

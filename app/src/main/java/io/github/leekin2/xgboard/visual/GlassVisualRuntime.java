@@ -35,6 +35,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
 import io.github.leekin2.xgboard.DeviceCapabilities;
+import io.github.leekin2.xgboard.BarOverlay;
 import io.github.leekin2.xgboard.Prefs;
 import io.github.leekin2.xgboard.xiaomi.XiaomiHyperMaterial;
 import java.lang.ref.WeakReference;
@@ -3648,6 +3649,7 @@ public final class GlassVisualRuntime {
         refreshCoveredHeaderBases(state);
         for (int i = 0, n = state.foreignBars.size(); i < n; i++) {
             View bar = state.foreignBars.get(i).get();
+            if (bar instanceof BarOverlay) continue; // hides what it covers by itself
             if (!GlassAddons.isForeignBarCoveringHost(bar)) continue;
             if (!(bar.getParent() instanceof ViewGroup host)) continue;
             for (int c = 0, count = host.getChildCount(); c < count; c++) {
@@ -4322,6 +4324,11 @@ public final class GlassVisualRuntime {
             }
         }
         return null;
+    }
+
+    /** True while only Gboard's small voice bar is on the screen. */
+    public static boolean isMinimizedBarVisible(View windowRoot) {
+        return findVisibleMinimizedBar(windowRoot, 0) != null;
     }
 
     /** True while the keyboard sits at the bottom of the screen; false while it floats. */

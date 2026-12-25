@@ -8,3 +8,7 @@ The bundled "Hyper MiGlass Dark" theme comes from the same build.
 
 The HyperOS bottom-bar handling follows the approach of RC1844/MIUI_IME_Unlock,
 HyperCeiler and jiangshangwan/ClipboardFix (HyperClipFix); no code was copied from them.
+
+The minimize, cancel and pause buttons of the voice bar and the quick actions button follow
+abotmaker/gboard-rambler-enhancements (GPL-3.0):
+https://github.com/abotmaker/gboard-rambler-enhancements

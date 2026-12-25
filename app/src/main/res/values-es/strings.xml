@@ -101,6 +101,10 @@
     <string name="s_adv_voice">Dictado de Pixel con puntuación automática, edición por voz y dictado largo</string>
     <string name="t_rambler">Dictado natural (Rambler)</string>
     <string name="s_rambler">Habla con naturalidad con limpieza automática y edición por voz</string>
+    <string name="t_rambler_minimize">Botones de minimizar y cancelar</string>
+    <string name="s_rambler_minimize">Encoge la barra de voz para dejar libre la pantalla y añade un botón aparte para cancelar</string>
+    <string name="t_rambler_pause">Botón de pausa</string>
+    <string name="s_rambler_pause">Pausa el dictado para seguir después. Lo que ya dijiste se escribe al momento</string>
     <string name="t_rambler_verbatim">Modo de dictado literal</string>
     <string name="s_rambler_verbatim">Conserva tus palabras tal cual sin reformularlas</string>
     <string name="t_emoji_kitchen">Explorar Emoji Kitchen</string>
@@ -186,10 +190,12 @@
     <string name="spacebar_style_waveform">Onda de voz</string>
     <string name="t_translate_ai">Mejor traducción</string>
     <string name="s_translate_ai">Gemini traduce en el cuadro de traducción de Gboard en lugar del Traductor de Google. Lo que escribas ahí se le envía con tu propia clave</string>
-    <string name="translate_key_title">Clave de traducción</string>
-    <string name="translate_key_missing">Aún no añadida. Hasta entonces se usa el Traductor de Google</string>
+    <string name="t_quick_actions">Botón de acciones rápidas (✦)</string>
+    <string name="s_quick_actions">Añade ✦ a la barra de herramientas: corrige, acorta, reescribe o traduce lo que escribes con un toque. El texto se envía a Google Gemini con tu propia clave</string>
+    <string name="translate_key_title">Clave de Gemini</string>
+    <string name="translate_key_missing">Aún no añadida</string>
     <string name="translate_key_saved" formatted="true">Añadida (…%1$s)</string>
-    <string name="translate_key_message">Consigue una clave gratis con tu cuenta de Google, cópiala y pégala aquí. No hace falta tarjeta. En el plan gratuito, Google puede usar el texto traducido para mejorar sus productos y su personal puede leerlo, así que no traduzcas cosas secretas ni personales.</string>
+    <string name="translate_key_message">Consigue una clave gratis con tu cuenta de Google, cópiala y pégala aquí. No hace falta tarjeta. En el plan gratuito, Google puede usar el texto que envíes para mejorar sus productos y su personal puede leerlo, así que no envíes cosas secretas ni personales.</string>
     <string name="translate_key_get">Conseguir clave gratis</string>
     <string name="translate_key_hint">Pega la clave</string>
     <string name="translate_other">Usar otro servicio</string>

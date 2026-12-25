@@ -101,6 +101,10 @@
     <string name="s_adv_voice">Голосовой ввод Pixel с автопунктуацией, правкой голосом и длинной диктовкой</string>
     <string name="t_rambler">Естественная диктовка (Rambler)</string>
     <string name="s_rambler">Автоматическая очистка речи и правка голосом</string>
+    <string name="t_rambler_minimize">Кнопки сворачивания и отмены</string>
+    <string name="s_rambler_minimize">Сворачивает панель голоса, освобождая экран, и добавляет отдельную кнопку отмены</string>
+    <string name="t_rambler_pause">Кнопка паузы</string>
+    <string name="s_rambler_pause">Ставит диктовку на паузу, чтобы продолжить позже. Сказанное записывается сразу</string>
     <string name="t_rambler_verbatim">Дословный режим диктовки</string>
     <string name="s_rambler_verbatim">Записывает сказанное дословно без перефразирования</string>
     <string name="t_emoji_kitchen">Просмотр Emoji Kitchen</string>
@@ -186,10 +190,12 @@
     <string name="spacebar_style_waveform">Звуковая волна</string>
     <string name="t_translate_ai">Улучшенный перевод</string>
     <string name="s_translate_ai">В поле перевода Gboard вместо Google Переводчика переводит Gemini. Введённый там текст отправляется ему с вашим ключом</string>
-    <string name="translate_key_title">Ключ перевода</string>
-    <string name="translate_key_missing">Ещё не добавлен. До этого работает Google Переводчик</string>
+    <string name="t_quick_actions">Кнопка быстрых действий (✦)</string>
+    <string name="s_quick_actions">Добавляет ✦ на панель инструментов: исправляет, сокращает, меняет стиль или переводит текст в одно касание. Текст отправляется в Google Gemini с вашим ключом</string>
+    <string name="translate_key_title">Ключ Gemini</string>
+    <string name="translate_key_missing">Ещё не добавлен</string>
     <string name="translate_key_saved" formatted="true">Добавлен (…%1$s)</string>
-    <string name="translate_key_message">Получите бесплатный ключ в своём аккаунте Google, скопируйте его и вставьте сюда. Карта не нужна. На бесплатном тарифе Google может использовать переведённый текст для улучшения своих продуктов, и его сотрудники могут его прочитать, поэтому не переводите секретное и личное.</string>
+    <string name="translate_key_message">Получите бесплатный ключ в своём аккаунте Google, скопируйте его и вставьте сюда. Карта не нужна. На бесплатном тарифе Google может использовать отправленный текст для улучшения своих продуктов, и его сотрудники могут его прочитать, поэтому не отправляйте секретное и личное.</string>
     <string name="translate_key_get">Получить бесплатный ключ</string>
     <string name="translate_key_hint">Вставьте ключ</string>
     <string name="translate_other">Другой сервис</string>

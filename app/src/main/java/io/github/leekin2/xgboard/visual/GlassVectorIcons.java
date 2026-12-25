@@ -104,6 +104,11 @@ public final class GlassVectorIcons {
         }
     }
 
+    /** Colour of an icon drawn here; 0 for any other drawable. */
+    public static int getIconColor(Drawable d) {
+        return d instanceof VectorIconDrawable v ? v.baseColor : 0;
+    }
+
     /**
      * Resolves the action-key icon type using {@link EditorInfo#imeOptions} first (100% locale-
      * and Gboard-version-independent), falling back to multilingual content descriptions when

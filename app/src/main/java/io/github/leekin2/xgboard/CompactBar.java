@@ -20,10 +20,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOverlay;
 import android.view.ViewParent;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import io.github.leekin2.xgboard.visual.GlassVisualRuntime;
 import io.github.leekin2.xgboard.xiaomi.XiaomiArcMenu;
 import io.github.leekin2.xgboard.xiaomi.XiaomiBarEngine;
 import io.github.leekin2.xgboard.xiaomi.XiaomiEngineConfig;
@@ -53,6 +55,10 @@ public final class CompactBar implements View.OnLayoutChangeListener {
     private static final int TARGET_DP = 36;
     /** Top margin for bottom bar buttons & badges in stock (non-slim) 55dp mode (matches v1.1). */
     private static final int STOCK_ICON_TOP_DP = 6;
+    /** A keyboard in its place is taller than this, bottom bar included; the small voice bar is not. */
+    private static final float SMALL_VOICE_BAR_MAX_DP = 160.0f;
+    /** A top inset below every screen: the keyboard takes no room. */
+    private static final int NO_ROOM_TOP_INSET = 1_000_000;
     /** How far the cursor slider is drawn above the bar's top edge. */
     private static final int LIFT_DP = 12;
     private static final String PHRASE = "com.miui.phrase";
@@ -589,12 +595,15 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                             return c.proceed();
                         }
                         boolean behindBar = XiaomiGlassHelper.isPopupBehindBarActive();
-                        boolean floating = !behindBar && isFloatingKeyboard(mgr, insets);
+                        boolean smallVoiceBar = !behindBar && isSmallVoiceBar(mgr, insets);
+                        boolean floating = !behindBar && !smallVoiceBar && isFloatingKeyboard(mgr, insets);
                         if (floating) {
                             return c.proceed();
                         }
                         int saved = insets.contentTopInsets;
-                        insets.contentTopInsets = 0;
+                        // HyperOS hides its bar when the keyboard takes no room. The small voice bar
+                        // still asks for a little, and the bar would cover its lower edge.
+                        insets.contentTopInsets = smallVoiceBar ? NO_ROOM_TOP_INSET : 0;
                         try {
                             Object r = c.proceed();
                             if (behindBar) {
@@ -687,6 +696,38 @@ public final class CompactBar implements View.OnLayoutChangeListener {
         private static volatile Field bottomHelperField;
         private static volatile Field bottomImsField;
 
+        private static InputMethodService serviceOf(Class<?> mgr) throws ReflectiveOperationException {
+            Field hf = bottomHelperField;
+            if (hf == null || hf.getDeclaringClass() != mgr) {
+                hf = mgr.getDeclaredField("sBottomViewHelper");
+                hf.setAccessible(true);
+                bottomHelperField = hf;
+            }
+            Object helper = hf.get(null);
+            if (helper == null) return null;
+            Field imsField = bottomImsField;
+            if (imsField == null || imsField.getDeclaringClass() != helper.getClass()) {
+                imsField = helper.getClass().getDeclaredField("mInputMethodService");
+                imsField.setAccessible(true);
+                bottomImsField = imsField;
+            }
+            return imsField.get(helper) instanceof InputMethodService ims ? ims : null;
+        }
+
+        private static boolean isSmallVoiceBar(Class<?> mgr, InputMethodService.Insets insets) {
+            try {
+                InputMethodService ims = serviceOf(mgr);
+                Window window = ims != null && ims.getWindow() != null ? ims.getWindow().getWindow() : null;
+                View root = window != null ? window.peekDecorView() : null;
+                if (root == null || root.getHeight() <= 0) return false;
+                float density = ims.getResources().getDisplayMetrics().density;
+                return root.getHeight() - insets.contentTopInsets <= SMALL_VOICE_BAR_MAX_DP * density
+                        && GlassVisualRuntime.isMinimizedBarVisible(root);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         private static boolean isFloatingKeyboard(Class<?> mgr, InputMethodService.Insets insets) {
             if (insets.touchableInsets != InputMethodService.Insets.TOUCHABLE_INSETS_REGION
                     || insets.touchableRegion == null) {
@@ -698,21 +739,8 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             int tbBottom = SCRATCH_RECT.bottom;
             if (tbW <= 0 || tbH <= 0) return false;
             try {
-                Field hf = bottomHelperField;
-                if (hf == null || hf.getDeclaringClass() != mgr) {
-                    hf = mgr.getDeclaredField("sBottomViewHelper");
-                    hf.setAccessible(true);
-                    bottomHelperField = hf;
-                }
-                Object helper = hf.get(null);
-                if (helper == null) return false;
-                Field imsField = bottomImsField;
-                if (imsField == null || imsField.getDeclaringClass() != helper.getClass()) {
-                    imsField = helper.getClass().getDeclaredField("mInputMethodService");
-                    imsField.setAccessible(true);
-                    bottomImsField = imsField;
-                }
-                if (!(imsField.get(helper) instanceof InputMethodService ims)) return false;
+                InputMethodService ims = serviceOf(mgr);
+                if (ims == null) return false;
                 DisplayMetrics dm = ims.getResources().getDisplayMetrics();
                 View bar = resolveLiveBar();
                 View rootView = bar != null ? bar.getRootView() : null;

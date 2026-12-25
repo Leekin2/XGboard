@@ -26,6 +26,8 @@ public final class Prefs {
     public static final String AI_WRITING = "xgboard_flag_ai_writing";
     public static final String ADV_VOICE = "xgboard_flag_adv_voice";
     public static final String RAMBLER = "xgboard_flag_rambler";
+    public static final String RAMBLER_MINIMIZE = "xgboard_rambler_minimize";
+    public static final String RAMBLER_PAUSE = "xgboard_rambler_pause";
     public static final String RAMBLER_VERBATIM = "xgboard_flag_rambler_verbatim";
     public static final String EMOJI_KITCHEN = "xgboard_flag_emoji_kitchen";
     public static final String EMOJI_EXTRAS = "xgboard_flag_emoji_extras";
@@ -35,6 +37,8 @@ public final class Prefs {
     public static final String TRANSLATE_AI_KEY = "xgboard_translate_ai_key";
     public static final String TRANSLATE_AI_URL = "xgboard_translate_ai_url";
     public static final String TRANSLATE_AI_MODEL = "xgboard_translate_ai_model";
+    /** Optional ✦ quick actions button in Gboard's toolbar. */
+    public static final String QUICK_ACTIONS = "xgboard_quick_actions";
     public static final String PIXEL_EXTRAS = "xgboard_flag_pixel_extras";
     public static final String FOLDABLE_SPLIT = "xgboard_flag_foldable_split";
     public static final String SWIPE_DISMISS = "xgboard_swipe_dismiss";

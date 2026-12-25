@@ -246,10 +246,15 @@ private val T_AI_WRITING = Toggle(XG, Prefs.AI_WRITING, R.string.t_ai_writing, R
 private val T_GRAMMAR = Toggle(XG, Prefs.GRAMMAR, R.string.t_grammar, R.string.s_grammar, Icons.Rounded.Spellcheck)
 private val T_INLINE = Toggle(XG, Prefs.INLINE, R.string.t_inline, R.string.s_inline, Icons.Rounded.AutoAwesome)
 private val T_TRANSLATE_AI = Toggle(XG, Prefs.TRANSLATE_AI, R.string.t_translate_ai, R.string.s_translate_ai, Icons.Rounded.Psychology)
+private val T_QUICK_ACTIONS = Toggle(XG, Prefs.QUICK_ACTIONS, R.string.t_quick_actions, R.string.s_quick_actions, Icons.Rounded.AutoFixHigh)
 private val T_TRANSLATE_UNLIMIT = Toggle(XG, Prefs.TRANSLATE_UNLIMIT, R.string.t_translate_unlimit, R.string.s_translate_unlimit, Icons.Rounded.Translate)
 
 private val T_ADV_VOICE = Toggle(XG, Prefs.ADV_VOICE, R.string.t_adv_voice, R.string.s_adv_voice, Icons.Rounded.Mic)
 private val T_RAMBLER = Toggle(XG, Prefs.RAMBLER, R.string.t_rambler, R.string.s_rambler, Icons.Rounded.GraphicEq)
+private val T_RAMBLER_MINIMIZE = Toggle(XG, Prefs.RAMBLER_MINIMIZE, R.string.t_rambler_minimize, R.string.s_rambler_minimize, Icons.Rounded.UnfoldLess,
+    requires = Prefs.RAMBLER)
+private val T_RAMBLER_PAUSE = Toggle(XG, Prefs.RAMBLER_PAUSE, R.string.t_rambler_pause, R.string.s_rambler_pause, Icons.Rounded.PauseCircle,
+    requires = Prefs.RAMBLER)
 private val T_RAMBLER_VERBATIM = Toggle(XG, Prefs.RAMBLER_VERBATIM, R.string.t_rambler_verbatim, R.string.s_rambler_verbatim, Icons.Rounded.RecordVoiceOver,
     requires = Prefs.RAMBLER)
 private val T_BT_MIC = Toggle(XG, Prefs.BT_MIC, R.string.t_bt_mic, R.string.s_bt_mic, Icons.Rounded.BluetoothAudio)
@@ -276,8 +281,8 @@ private val SEC_CLIPBOARD_ITEMS = listOf(
     T_CLIP_UNLIMIT_COUNT, T_CLIP_UNLIMIT_TIME, T_CLIP_PANEL_COLOR, T_CLIP_SOFT_GLASS,
     T_CLIP_PIN, T_CLIP_GROUPS, T_CLIP_GROUP_REMEMBER,
 )
-private val SEC_WRITING_ITEMS = listOf(T_AI_WRITING, T_GRAMMAR, T_INLINE, T_TRANSLATE_AI, T_TRANSLATE_UNLIMIT)
-private val SEC_VOICE_ITEMS = listOf(T_ADV_VOICE, T_RAMBLER, T_RAMBLER_VERBATIM, T_BT_MIC)
+private val SEC_WRITING_ITEMS = listOf(T_AI_WRITING, T_GRAMMAR, T_INLINE, T_TRANSLATE_AI, T_QUICK_ACTIONS, T_TRANSLATE_UNLIMIT)
+private val SEC_VOICE_ITEMS = listOf(T_ADV_VOICE, T_RAMBLER, T_RAMBLER_MINIMIZE, T_RAMBLER_PAUSE, T_RAMBLER_VERBATIM, T_BT_MIC)
 private val SEC_EMOJI_ITEMS = listOf(T_EMOJI_KITCHEN, T_EMOJI_EXTRAS)
 private val SEC_GESTURES_ITEMS = listOf(T_SWIPE_DISMISS, T_SHIFT_DELETE, T_TRACKPAD)
 private val SEC_MORE_GBOARD_ITEMS = listOf(T_HAPTICS, T_KEY_SHAPE, T_CLOSE_SUGGESTIONS, T_PIXEL_EXTRAS, T_FOLDABLE_SPLIT, T_REMOVE_BOTTOM_CUTOUT, T_PINYIN_DIGIT, T_PINYIN_GLOBE)
@@ -419,6 +424,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState != null) {
             showTranslateKeyDialog = savedInstanceState.getBoolean("translate_key_dialog", false)
             translateDialogSession = savedInstanceState.getInt("translate_key_session", 0)
+        } else if (intent?.getBooleanExtra("open_translate_key", false) == true) {
+            openTranslateKeyDialog()
         }
         caps = DeviceCapabilities.refresh(this)
         look = Look(ui.getBoolean("hyper_style", true), ui.getInt("look_theme", 0),
@@ -432,6 +439,14 @@ class MainActivity : ComponentActivity() {
             Theme(look) {
                 if (look.hyper) MiuixScreen(tab) { tab = it } else MaterialScreen(tab) { tab = it }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_translate_key", false)) {
+            openTranslateKeyDialog()
         }
     }
 
@@ -864,7 +879,8 @@ class MainActivity : ComponentActivity() {
             wtDismissed = false
             ui.edit().putBoolean("wt_warning_dismissed", false).apply()
         }
-        if (t.key == Prefs.TRANSLATE_AI && on && translateKey().isEmpty() && translateUrl().isEmpty()) {
+        if ((t.key == Prefs.TRANSLATE_AI || t.key == Prefs.QUICK_ACTIONS)
+                && on && translateKey().isEmpty() && translateUrl().isEmpty()) {
             openTranslateKeyDialog()
         }
         // Switching the glass theme off gives the user's own theme back, and Gboard never replaces
@@ -1414,7 +1430,7 @@ class MainActivity : ComponentActivity() {
                                             SEC_WRITING_ITEMS.forEach { k ->
                                                 XToggle(k.icon, s(k.title), summaryFor(k), bool(k),
                                                     connected && isSupported(k) && parentOn(k)) { set(k, it) }
-                                                if (k == T_TRANSLATE_AI && bool(T_TRANSLATE_AI)) {
+                                                if (k == T_QUICK_ACTIONS && (bool(T_TRANSLATE_AI) || bool(T_QUICK_ACTIONS))) {
                                                     ArrowPreference(
                                                         title = s(R.string.translate_key_title),
                                                         summary = translateKeySummary(),
@@ -2220,13 +2236,13 @@ class MainActivity : ComponentActivity() {
                                 MGroup(s(R.string.g_gboard)) {
                                     MExpandableSection(0, 5, "m_sec_writing", Icons.Rounded.AutoAwesome, s(R.string.sec_writing),
                                         sectionSummary(SEC_WRITING_ITEMS)) {
-                                        val showKeyRow = bool(T_TRANSLATE_AI)
+                                        val showKeyRow = bool(T_TRANSLATE_AI) || bool(T_QUICK_ACTIONS)
                                         val writingCount = SEC_WRITING_ITEMS.size + if (showKeyRow) 1 else 0
                                         var wi = 0
                                         SEC_WRITING_ITEMS.forEach { k ->
                                             MToggle(wi++, writingCount, k.icon, s(k.title), summaryFor(k), bool(k),
                                                 connected && isSupported(k) && parentOn(k)) { set(k, it) }
-                                            if (k == T_TRANSLATE_AI && showKeyRow) {
+                                            if (k == T_QUICK_ACTIONS && showKeyRow) {
                                                 MItem(
                                                     wi++, writingCount, Icons.Rounded.Key, s(R.string.translate_key_title),
                                                     connected, ::openTranslateKeyDialog,

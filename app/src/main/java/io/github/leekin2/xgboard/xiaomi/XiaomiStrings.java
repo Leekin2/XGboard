@@ -40,6 +40,26 @@ public final class XiaomiStrings {
         put("Copied all text", "تم نسخ كل النص", "Gesamter Text kopiert", "Se copió todo el texto", "کل متن کپی شد", "Semua teks disalin", "Todo o texto copiado", "Весь текст скопирован", "Весь текст скопійовано", "Đã sao chép toàn bộ văn bản", "已复制全部文本", "已複製全部文字");
         put("Check the translation key in XGboard, Google Translate is used for now", "تحقق من مفتاح الترجمة في XGboard، يتم استخدام ترجمة Google حاليًا", "Übersetzungsschlüssel in XGboard prüfen, vorerst übersetzt Google", "Revisa la clave de traducción en XGboard, por ahora se usa el Traductor de Google", "کلید ترجمه را در XGboard بررسی کنید، فعلاً از Google Translate استفاده می‌شود", "Periksa kunci terjemahan di XGboard, sementara ini Google Terjemahan digunakan", "Verifique a chave de tradução no XGboard, por enquanto o Google Tradutor é usado", "Проверьте ключ перевода в XGboard, пока используется Google Переводчик", "Перевірте ключ перекладу в XGboard, поки що використовується Google Перекладач", "Hãy kiểm tra khóa dịch trong XGboard, tạm thời dùng Google Dịch", "请检查 XGboard 中的翻译密钥，暂时使用 Google 翻译", "請檢查 XGboard 中的翻譯金鑰，暫時使用 Google 翻譯");
         put("Translation limit reached, Google Translate is used for now", "تم بلوغ حد الترجمة، يتم استخدام ترجمة Google حاليًا", "Übersetzungslimit erreicht, vorerst übersetzt Google", "Límite de traducción alcanzado, por ahora se usa el Traductor de Google", "سقف ترجمه پر شد، فعلاً از Google Translate استفاده می‌شود", "Batas terjemahan tercapai, sementara ini Google Terjemahan digunakan", "Limite de tradução atingido, por enquanto o Google Tradutor é usado", "Лимит перевода исчерпан, пока используется Google Переводчик", "Ліміт перекладу вичерпано, поки що використовується Google Перекладач", "Đã hết lượt dịch, tạm thời dùng Google Dịch", "已达到翻译上限，暂时使用 Google 翻译", "已達翻譯上限，暫時使用 Google 翻譯");
+        put("Paused", "متوقف مؤقتًا", "Pausiert", "En pausa", "متوقف\u200cشده", "Dijeda", "Pausado", "На паузе", "На паузі", "Đã tạm dừng", "已暂停", "已暫停");
+        put("Pause", "إيقاف مؤقت", "Pausieren", "Pausar", "توقف موقت", "Jeda", "Pausar", "Пауза", "Пауза", "Tạm dừng", "暂停", "暫停");
+        put("Resume", "استئناف", "Fortsetzen", "Reanudar", "ادامه", "Lanjutkan", "Retomar", "Продолжить", "Продовжити", "Tiếp tục", "继续", "繼續");
+        put("Done", "تم", "Fertig", "Listo", "انجام شد", "Selesai", "Concluído", "Готово", "Готово", "Xong", "完成", "完成");
+        put("Cancel", "إلغاء", "Abbrechen", "Cancelar", "لغو", "Batal", "Cancelar", "Отмена", "Скасувати", "Hủy", "取消", "取消");
+        put("Quick actions", "إجراءات سريعة", "Schnellaktionen", "Acciones rápidas", "اقدام‌های سریع", "Aksi cepat", "Ações rápidas", "Быстрые действия", "Швидкі дії", "Tác vụ nhanh", "快捷操作", "快捷操作");
+        put("Fix", "تصحيح", "Korrigieren", "Corregir", "اصلاح", "Perbaiki", "Corrigir", "Исправить", "Виправити", "Sửa lỗi", "纠错", "修正");
+        put("Shorten", "اختصار", "Kürzen", "Acortar", "کوتاه کن", "Ringkas", "Encurtar", "Сократить", "Скоротити", "Rút gọn", "精简", "精簡");
+        put("Formal", "رسمي", "Förmlich", "Formal", "رسمی", "Resmi", "Formal", "Деловой", "Офіційний", "Trang trọng", "正式", "正式");
+        put("Casual", "ودي", "Locker", "Informal", "صمیمی", "Santai", "Informal", "Неформальный", "Невимушений", "Thân mật", "轻松", "輕鬆");
+        put("Add your Gemini key", "أضف مفتاح Gemini", "Gemini-Schlüssel hinzufügen", "Añade tu clave de Gemini", "کلید Gemini خود را اضافه کنید", "Tambahkan kunci Gemini", "Adicione sua chave do Gemini", "Добавьте ключ Gemini", "Додайте ключ Gemini", "Thêm khóa Gemini", "添加 Gemini 密钥", "新增 Gemini 金鑰");
+        put("Working…", "جارٍ العمل…", "Wird bearbeitet…", "Trabajando…", "در حال انجام…", "Memproses…", "Processando…", "Обработка…", "Обробка…", "Đang xử lý…", "处理中…", "處理中…");
+        put("Write something first", "اكتب شيئًا أولًا", "Schreib zuerst etwas", "Escribe algo primero", "اول چیزی بنویسید", "Tulis sesuatu dulu", "Escreva algo primeiro", "Сначала напишите что-нибудь", "Спочатку напишіть щось", "Hãy viết gì đó trước", "请先输入文字", "請先輸入文字");
+        put("The text is too long", "النص طويل جدًا", "Der Text ist zu lang", "El texto es demasiado largo", "متن خیلی طولانی است", "Teks terlalu panjang", "O texto é longo demais", "Текст слишком длинный", "Текст занадто довгий", "Văn bản quá dài", "文本过长", "文字過長");
+        put("Does not work in this field", "لا يعمل في هذا الحقل", "Funktioniert in diesem Feld nicht", "No funciona en este campo", "در این فیلد کار نمی‌کند", "Tidak berfungsi di kolom ini", "Não funciona neste campo", "В этом поле не работает", "У цьому полі не працює", "Không hoạt động ở ô này", "此输入框不支持", "此輸入欄位不支援");
+        put("Nothing to change", "لا يوجد ما يتغير", "Nichts zu ändern", "Nada que cambiar", "چیزی برای تغییر نیست", "Tidak ada yang perlu diubah", "Nada a alterar", "Нечего менять", "Нічого змінювати", "Không có gì cần đổi", "无需修改", "無需修改");
+        put("No answer, try again", "لا يوجد رد، حاول مجددًا", "Keine Antwort, versuch es nochmal", "Sin respuesta, inténtalo de nuevo", "پاسخی نیامد، دوباره تلاش کنید", "Tidak ada jawaban, coba lagi", "Sem resposta, tente de novo", "Нет ответа, попробуйте ещё раз", "Немає відповіді, спробуйте ще раз", "Không có phản hồi, hãy thử lại", "未收到回复，请重试", "未收到回覆，請重試");
+        put("Limit reached, try again later", "تم بلوغ الحد، حاول لاحقًا", "Limit erreicht, später nochmal", "Límite alcanzado, inténtalo luego", "سقف پر شد، کمی بعد تلاش کنید", "Batas tercapai, coba lagi nanti", "Limite atingido, tente mais tarde", "Лимит исчерпан, попробуйте позже", "Ліміт вичерпано, спробуйте пізніше", "Đã hết lượt, hãy thử lại sau", "已达上限，请稍后再试", "已達上限，請稍後再試");
+        put("Check your Gemini key in XGboard", "تحقق من مفتاح Gemini في XGboard", "Prüfe deinen Gemini-Schlüssel in XGboard", "Revisa tu clave de Gemini en XGboard", "کلید Gemini خود را در XGboard بررسی کنید", "Periksa kunci Gemini di XGboard", "Verifique sua chave do Gemini no XGboard", "Проверьте ключ Gemini в XGboard", "Перевірте ключ Gemini в XGboard", "Kiểm tra khóa Gemini trong XGboard", "请检查 XGboard 中的 Gemini 密钥", "請檢查 XGboard 中的 Gemini 金鑰");
+        put("The text changed, nothing was replaced", "تغيّر النص ولم يُستبدل شيء", "Text geändert, nichts ersetzt", "El texto cambió, no se reemplazó nada", "متن تغییر کرد، چیزی جایگزین نشد", "Teks berubah, tidak ada yang diganti", "O texto mudou, nada foi substituído", "Текст изменился, замена отменена", "Текст змінився, нічого не замінено", "Văn bản đã đổi, chưa thay thế", "文本已变化，未替换", "文字已變更，未替換");
 
         String[][] trPairs = {
                 {"Emoji", "Emoji"}, {"Translate", "Çevir"}, {"Hide keyboard", "Klavyeyi gizle"},
@@ -51,7 +71,20 @@ public final class XiaomiStrings {
                 {"No voice typing for this keyboard", "Bu klavyede sesle yazma yok"},
                 {"Cut all text", "Tüm metin kesildi"}, {"Copied all text", "Tüm metin kopyalandı"},
                 {"Check the translation key in XGboard, Google Translate is used for now", "XGboard'daki çeviri anahtarını kontrol et, şimdilik Google Çeviri kullanılıyor"},
-                {"Translation limit reached, Google Translate is used for now", "Çeviri sınırı doldu, şimdilik Google Çeviri kullanılıyor"}
+                {"Translation limit reached, Google Translate is used for now", "Çeviri sınırı doldu, şimdilik Google Çeviri kullanılıyor"},
+                {"Paused", "Duraklatıldı"}, {"Pause", "Duraklat"}, {"Resume", "Devam et"},
+                {"Done", "Bitti"}, {"Cancel", "İptal"},
+                {"Quick actions", "Hızlı işlemler"}, {"Fix", "Düzelt"}, {"Shorten", "Kısalt"},
+                {"Formal", "Resmî"}, {"Casual", "Samimi"},
+                {"Add your Gemini key", "Gemini anahtarını ekle"},
+                {"Working…", "Hazırlanıyor…"}, {"Write something first", "Önce bir şey yaz"},
+                {"The text is too long", "Metin çok uzun"},
+                {"Does not work in this field", "Bu alanda çalışmıyor"},
+                {"Nothing to change", "Değişecek bir şey yok"},
+                {"No answer, try again", "Yanıt gelmedi, tekrar dene"},
+                {"Limit reached, try again later", "Sınır doldu, biraz sonra dene"},
+                {"Check your Gemini key in XGboard", "XGboard'daki Gemini anahtarını kontrol et"},
+                {"The text changed, nothing was replaced", "Metin değişti, bir şey değiştirilmedi"}
         };
         for (String[] pair : trPairs) {
             TR.put(pair[0], pair[1]);
