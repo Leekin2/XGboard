@@ -200,4 +200,12 @@
     <string name="translate_link_failed">Could not open the page: aistudio.google.com/apikey</string>
     <string name="paste">Paste</string>
     <string name="translate_model_missing">Enter the model name too</string>
+    <string name="g_community">Updates &amp; community</string>
+    <string name="link_telegram">Telegram group</string>
+    <string name="link_telegram_summary">Updates, support and feedback</string>
+    <string name="link_github_summary">Official releases and source code</string>
+    <string name="link_coffee">If you\'d like to buy me a coffee</string>
+    <string name="link_coffee_summary">Entirely up to you. My address is here, tap to copy it.</string>
+    <string name="link_coffee_warning">Send only USDT on the Ethereum (ERC20) network. Other networks or coins may be lost.</string>
+    <string name="link_coffee_copied">Address copied.</string>
 </resources>

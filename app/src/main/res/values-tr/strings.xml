@@ -200,4 +200,12 @@
     <string name="translate_link_failed">Sayfa açılamadı: aistudio.google.com/apikey</string>
     <string name="paste">Yapıştır</string>
     <string name="translate_model_missing">Model adını da yaz</string>
+    <string name="g_community">Güncellemeler ve topluluk</string>
+    <string name="link_telegram">Telegram grubu</string>
+    <string name="link_telegram_summary">Güncellemeler, destek ve geri bildirim</string>
+    <string name="link_github_summary">Resmî sürümler ve kaynak kodu</string>
+    <string name="link_coffee">Bana bir kahve ısmarlamak istersen</string>
+    <string name="link_coffee_summary">Tamamen isteğe bağlı. Adresim burada, kopyalamak için dokun.</string>
+    <string name="link_coffee_warning">Yalnızca Ethereum (ERC20) ağında USDT gönder. Başka ağ veya coin kaybolabilir.</string>
+    <string name="link_coffee_copied">Adres kopyalandı.</string>
 </resources>

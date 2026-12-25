@@ -200,4 +200,12 @@
     <string name="translate_link_failed">无法打开页面：aistudio.google.com/apikey</string>
     <string name="paste">粘贴</string>
     <string name="translate_model_missing">请同时填写模型名称</string>
+    <string name="g_community">更新与社区</string>
+    <string name="link_telegram">Telegram 交流群</string>
+    <string name="link_telegram_summary">获取更新、支持与反馈</string>
+    <string name="link_github_summary">官方发布与源代码</string>
+    <string name="link_coffee">如果想请我喝杯咖啡</string>
+    <string name="link_coffee_summary">完全自愿。我的地址在这里，点击即可复制。</string>
+    <string name="link_coffee_warning">请仅通过以太坊 (ERC20) 网络发送 USDT，其他网络或币种可能会丢失。</string>
+    <string name="link_coffee_copied">地址已复制。</string>
 </resources>

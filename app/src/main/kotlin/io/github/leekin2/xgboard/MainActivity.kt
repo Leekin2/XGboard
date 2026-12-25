@@ -5,6 +5,8 @@
 package io.github.leekin2.xgboard
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -32,6 +34,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +57,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -103,6 +107,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -122,10 +127,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -138,6 +145,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -153,8 +161,11 @@ import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -298,6 +309,9 @@ private val SPRING_STRENGTH_OPTIONS = listOf(
     ChoiceOption(Prefs.SPRING_NORMAL, R.string.spring_normal),
     ChoiceOption(Prefs.SPRING_BOUNCY, R.string.spring_bouncy),
 )
+
+/** Keeps the address on its two lines: with a large system font the letters shrink instead of wrapping. */
+private fun addressSize(max: TextUnit) = TextAutoSize.StepBased(minFontSize = 4.sp, maxFontSize = max, stepSize = 0.5.sp)
 
 /** Supported app languages; the first launch picks the system language, else English. */
 private enum class AppLanguage(val code: String, val label: String) {
@@ -685,6 +699,15 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
         if (!ok) toast(s(R.string.open_link_failed))
+    }
+
+    private fun copyDonateAddress() {
+        val copied = runCatching {
+            val cm = getSystemService(ClipboardManager::class.java) ?: return@runCatching false
+            cm.setPrimaryClip(ClipData.newPlainText("USDT (ERC20)", CommunityLinks.DONATE_USDT_ERC20))
+            true
+        }.getOrDefault(false)
+        if (copied) toast(s(R.string.link_coffee_copied))
     }
 
     private fun openPlayStore(pkg: String) {
@@ -1440,6 +1463,7 @@ class MainActivity : ComponentActivity() {
                                             summary = s(R.string.soft_summary),
                                             startAction = { XRowIcon(Icons.Rounded.PowerSettingsNew) }, onClick = { confirmReboot = true })
                                     }
+                                    XCommunity()
                                 } else {
                                     Spacer(Modifier.height(6.dp))
                                     XGroup(s(R.string.g_look)) {
@@ -1647,6 +1671,133 @@ class MainActivity : ComponentActivity() {
     private fun XGroup(title: String, content: @Composable () -> Unit) {
         SmallTitle(title, Modifier.padding(top = 6.dp))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) { content() }
+    }
+
+    @Composable
+    private fun XCommunity() {
+        val colors = MiuixTheme.colorScheme
+        val textStyles = MiuixTheme.textStyles
+        val dark = colors.surface.luminance() < 0.5f
+        val githubTileColor = if (dark) Color(0xFF5E6A78) else Color(0xFF2B3137)
+        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
+        val urlColor = colors.onSurfaceVariantSummary.copy(alpha = colors.onSurfaceVariantSummary.alpha * 0.85f)
+
+        XGroup(s(R.string.g_community)) {
+            XLinkRow(
+                icon = Icons.Rounded.Forum,
+                tileColor = Color(0xFF229ED9),
+                title = s(R.string.link_telegram),
+                summary = s(R.string.link_telegram_summary),
+                onClick = { openUrl(CommunityLinks.TELEGRAM_URL) },
+            ) {
+                XText(
+                    text = CommunityLinks.displayUrl(CommunityLinks.TELEGRAM_URL),
+                    fontSize = textStyles.footnote1.fontSize,
+                    color = urlColor,
+                )
+            }
+            HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
+            XLinkRow(
+                icon = Icons.Rounded.Code,
+                tileColor = githubTileColor,
+                title = "GitHub",
+                summary = s(R.string.link_github_summary),
+                onClick = { openUrl(CommunityLinks.GITHUB_URL) },
+            ) {
+                XText(
+                    text = CommunityLinks.displayUrl(CommunityLinks.GITHUB_URL),
+                    fontSize = textStyles.footnote1.fontSize,
+                    color = urlColor,
+                )
+            }
+            HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
+            XLinkRow(
+                icon = Icons.Rounded.LocalCafe,
+                tileColor = Color(0xFF8A5A3B),
+                title = s(R.string.link_coffee),
+                summary = s(R.string.link_coffee_summary),
+                onClick = ::copyDonateAddress,
+                isCopyAction = true,
+            ) {
+                XText(
+                    text = CommunityLinks.displayAddress(CommunityLinks.DONATE_USDT_ERC20),
+                    fontFamily = FontFamily.Monospace,
+                    autoSize = addressSize(textStyles.footnote1.fontSize),
+                    maxLines = 2,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                XText(
+                    text = s(R.string.link_coffee_warning),
+                    fontSize = textStyles.footnote1.fontSize,
+                    color = warningColor,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun XLinkRow(
+        icon: ImageVector,
+        tileColor: Color,
+        title: String,
+        summary: String,
+        onClick: () -> Unit,
+        isCopyAction: Boolean = false,
+        extra: @Composable ColumnScope.() -> Unit,
+    ) {
+        val colors = MiuixTheme.colorScheme
+        val textStyles = MiuixTheme.textStyles
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+        BasicComponent(
+            startAction = {
+                // BasicComponent adds 8 dp after this slot; with 6 dp the text starts at 68 dp, where the dividers start.
+                Box(
+                    Modifier.padding(end = 6.dp).size(38.dp).squircleBackground(tileColor, 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    XIcon(icon, null, Modifier.size(22.dp), tint = Color.White)
+                }
+            },
+            endActions = {
+                if (isCopyAction) {
+                    XIcon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp).align(Alignment.CenterVertically),
+                        tint = colors.onSurfaceVariantActions,
+                    )
+                } else {
+                    val arrowModifier = Modifier
+                        .size(width = 10.dp, height = 16.dp)
+                        .align(Alignment.CenterVertically)
+                        .let { if (isRtl) it.graphicsLayer { scaleX = -1f } else it }
+                    XIcon(
+                        imageVector = MiuixIcons.Basic.ArrowRight,
+                        contentDescription = null,
+                        modifier = arrowModifier,
+                        tint = colors.onSurfaceVariantActions,
+                    )
+                }
+            },
+            onClick = onClick,
+            role = Role.Button,
+        ) {
+            XText(
+                text = title,
+                fontSize = textStyles.headline1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            XText(
+                text = summary,
+                fontSize = textStyles.body2.fontSize,
+                color = colors.onSurfaceVariantSummary,
+            )
+            extra()
+        }
     }
 
     @Composable
@@ -2121,6 +2272,7 @@ class MainActivity : ComponentActivity() {
                                     MRow(2, 3, Icons.Rounded.PowerSettingsNew, s(R.string.soft_title),
                                         s(R.string.soft_summary)) { confirmReboot = true }
                                 }
+                                MCommunity()
                             } else {
                                 MGroup(s(R.string.g_look)) {
                                     val (icon, label) = themeLabel()
@@ -2328,11 +2480,84 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun MCommunity() {
+        val scheme = MaterialTheme.colorScheme
+        val dark = scheme.surface.luminance() < 0.5f
+        val githubTileColor = if (dark) Color(0xFF5E6A78) else Color(0xFF2B3137)
+        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
+        val urlColor = scheme.onSurfaceVariant.copy(alpha = scheme.onSurfaceVariant.alpha * 0.85f)
+        val bodySmall = MaterialTheme.typography.bodySmall
+
+        MGroup(s(R.string.g_community)) {
+            MItem(
+                0, 3, Icons.Rounded.Forum, s(R.string.link_telegram), true,
+                { openUrl(CommunityLinks.TELEGRAM_URL) },
+                tile = Color(0xFF229ED9),
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = {
+                    Column {
+                        MText(s(R.string.link_telegram_summary))
+                        MText(
+                            CommunityLinks.displayUrl(CommunityLinks.TELEGRAM_URL),
+                            style = bodySmall,
+                            color = urlColor,
+                        )
+                    }
+                },
+            )
+            MItem(
+                1, 3, Icons.Rounded.Code, "GitHub", true,
+                { openUrl(CommunityLinks.GITHUB_URL) },
+                tile = githubTileColor,
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = {
+                    Column {
+                        MText(s(R.string.link_github_summary))
+                        MText(
+                            CommunityLinks.displayUrl(CommunityLinks.GITHUB_URL),
+                            style = bodySmall,
+                            color = urlColor,
+                        )
+                    }
+                },
+            )
+            MItem(
+                2, 3, Icons.Rounded.LocalCafe, s(R.string.link_coffee), true,
+                ::copyDonateAddress,
+                tile = Color(0xFF8A5A3B),
+                trailing = { MIcon(Icons.Rounded.ContentCopy, null, Modifier.size(20.dp)) },
+                supporting = {
+                    Column {
+                        MText(s(R.string.link_coffee_summary))
+                        MText(
+                            CommunityLinks.displayAddress(CommunityLinks.DONATE_USDT_ERC20),
+                            style = bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            autoSize = addressSize(bodySmall.fontSize),
+                            maxLines = 2,
+                            color = scheme.onSurface,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        MText(
+                            s(R.string.link_coffee_warning),
+                            style = bodySmall,
+                            color = warningColor,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    @Composable
     private fun MItem(index: Int, count: Int, icon: ImageVector, title: String, enabled: Boolean, onClick: () -> Unit,
-                      modifier: Modifier = Modifier, dimmed: Boolean = !enabled,
+                      modifier: Modifier = Modifier, dimmed: Boolean = !enabled, tile: Color? = null,
                       trailing: @Composable () -> Unit, supporting: @Composable () -> Unit) {
-        val iconTint = if (!dimmed) MaterialTheme.colorScheme.onSurfaceVariant
+        val iconTint = if (tile != null) Color.White
+            else if (!dimmed) MaterialTheme.colorScheme.onSurfaceVariant
             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        val iconBg = tile ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
         val supportingColor = if (enabled && dimmed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
             else MaterialTheme.colorScheme.onSurfaceVariant
         SegmentedListItem(
@@ -2343,7 +2568,7 @@ class MainActivity : ComponentActivity() {
                 supportingContentColor = supportingColor),
             enabled = enabled, onClick = onClick, verticalAlignment = Alignment.CenterVertically,
             leadingContent = {
-                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), CircleShape),
+                Box(Modifier.size(40.dp).background(iconBg, CircleShape),
                     contentAlignment = Alignment.Center) {
                     MIcon(icon, null, Modifier.size(22.dp), tint = iconTint)
                 }
