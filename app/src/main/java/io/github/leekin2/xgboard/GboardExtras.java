@@ -300,7 +300,7 @@ final class GboardExtras {
         PinyinKeys pk = null;
         if (pinyinDigit || pinyinGlobe) {
             try {
-                pk = new PinyinKeys(module, key -> on(key, null));
+                pk = new PinyinKeys(module, key -> on(key, null), () -> activeIme.get());
                 pk.hookInnerBoxes(loader);
                 pinyin = pk;
             } catch (Throwable failure) {
@@ -325,12 +325,10 @@ final class GboardExtras {
                 // Without it nobody tells when letters were written, so they could be typed twice.
                 pk.disable(failure);
             }
-            if (pinyinGlobe) {
-                try {
-                    pk.hookLanguageSwitch();
-                } catch (Throwable failure) {
-                    module.error("pinyin globe switch unavailable", failure);
-                }
+            try {
+                pk.hookLanguageSwitch();
+            } catch (Throwable failure) {
+                module.error("pinyin language switch unavailable", failure);
             }
         }
     }

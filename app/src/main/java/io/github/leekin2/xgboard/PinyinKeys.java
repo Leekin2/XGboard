@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Shared Android runtime state and hooks for keeping raw Pinyin letters across digit/?123
@@ -22,11 +23,17 @@ import java.util.function.Predicate;
  */
 final class PinyinKeys {
     private static final long DIGIT_WINDOW_MS = 1000L;
+    private static final long GLOBE_WINDOW_MS = 1000L;
+    /** Calls that hand over to another language or keyboard app, old and new. */
+    private static final Set<String> SWITCH_CALLS = Set.of(
+            "switchInputMethod", "switchToNextInputMethod", "switchToPreviousInputMethod",
+            "switchToLastInputMethod", "setInputMethod", "setInputMethodAndSubtype");
     /** Gboard's own text boxes: emoji search, translate, clipboard entry. */
     private static final String INNER_BOX = "com.google.android.libraries.inputmethod.widgets.EditTextOnKeyboard";
 
     private final XGboardModule module;
     private final Predicate<String> on;
+    private final Supplier<InputMethodService> activeIme;
     private final Object lock = new Object();
     private final PinyinRaw.Letters letters = new PinyinRaw.Letters();
 
@@ -39,6 +46,10 @@ final class PinyinKeys {
     private long digitAt;
     private String digitRaw;
 
+    // Letters at a globe press, until the language really changes (guarded by lock)
+    private long globeAt;
+    private String globeRaw;
+
     // Trailing CJK deduplication after a globe commit (guarded by lock)
     private long globeCommittedAt;
 
@@ -47,9 +58,10 @@ final class PinyinKeys {
     private final Set<View> innerBoxes = Collections.newSetFromMap(new WeakHashMap<>());
     private volatile boolean disabled;
 
-    PinyinKeys(XGboardModule module, Predicate<String> on) {
+    PinyinKeys(XGboardModule module, Predicate<String> on, Supplier<InputMethodService> activeIme) {
         this.module = module;
         this.on = on;
+        this.activeIme = activeIme;
     }
 
     boolean isDisabled() {
@@ -75,6 +87,11 @@ final class PinyinKeys {
             return false;
         }
         long now = SystemClock.uptimeMillis();
+        if (kind != PinyinRaw.Key.LANGUAGE) {
+            synchronized (lock) {
+                forgetGlobeLocked();
+            }
+        }
         switch (kind) {
             case LETTER: {
                 char ch = PinyinRaw.letterOf(code, payload);
@@ -122,14 +139,24 @@ final class PinyinKeys {
                     letters.breakHere(now);
                 }
                 return true;
-            case LANGUAGE:
-                commitOnSwitch(ime);
+            case LANGUAGE: {
+                // Only remembered here: Gboard ignores a globe press that comes right after a
+                // letter, and the word stays open. The letters are written in commitOnSwitch.
+                boolean keep = on.test(Prefs.PINYIN_GLOBE_RAW);
+                boolean chinese = keep && isChineseSubtype(ime);
+                synchronized (lock) {
+                    globeRaw = keep ? openLettersLocked(chinese) : null;
+                    globeAt = now;
+                    forgetDigitLocked();
+                }
                 return true;
+            }
             default:
                 return false;
         }
     }
 
+    /** Runs right before Gboard hands over to another language or keyboard app. */
     private void commitOnSwitch(InputMethodService ime) {
         if (disabled) {
             return;
@@ -138,34 +165,25 @@ final class PinyinKeys {
             clearAll();
             return;
         }
-        String raw;
-        boolean cjk;
-        boolean other;
+        boolean keep = on.test(Prefs.PINYIN_GLOBE_RAW);
+        boolean chinese = keep && isChineseSubtype(ime);
+        InputConnection ic = keep && ime != null ? ime.getCurrentInputConnection() : null;
+        long now = SystemClock.uptimeMillis();
+        String raw = null;
         synchronized (lock) {
-            raw = composingRaw != null ? composingRaw : letters.raw();
-            cjk = cjkComposing;
-            other = otherComposing;
+            if (ic != null) {
+                raw = isGlobeFreshLocked(now) ? globeRaw : openLettersLocked(chinese);
+            }
             letters.clear();
             clearComposingLocked();
             forgetDigitLocked();
+            forgetGlobeLocked();
+            if (raw != null) {
+                globeCommittedAt = now;
+            }
         }
-        if (ime == null || !on.test(Prefs.PINYIN_GLOBE_RAW)) {
+        if (raw == null) {
             return;
-        }
-        if (raw == null || raw.isEmpty()) {
-            return;
-        }
-        boolean chineseSubtype = !cjk && !other && isChineseSubtype(ime);
-        if (!PinyinRaw.isActivePinyinComposition(cjk, other, chineseSubtype, raw)) {
-            return;
-        }
-        InputConnection ic = ime.getCurrentInputConnection();
-        if (ic == null) {
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        synchronized (lock) {
-            globeCommittedAt = now;
         }
         own.set(Boolean.TRUE);
         try {
@@ -181,6 +199,13 @@ final class PinyinKeys {
         } finally {
             own.set(Boolean.FALSE);
         }
+    }
+
+    /** The letters of the Pinyin word that is still open, or null when there is none. */
+    private String openLettersLocked(boolean chineseSubtype) {
+        String raw = composingRaw != null ? composingRaw : letters.raw();
+        return PinyinRaw.isActivePinyinComposition(cjkComposing, otherComposing, chineseSubtype, raw)
+                ? raw : null;
     }
 
     /**
@@ -214,22 +239,20 @@ final class PinyinKeys {
 
     void hookLanguageSwitch() {
         int hooked = 0;
-        for (Method m : InputMethodService.class.getDeclaredMethods()) {
-            String n = m.getName();
-            if (!"switchToNextInputMethod".equals(n)
-                    && !"switchToPreviousInputMethod".equals(n)
-                    && !"switchInputMethod".equals(n)) {
-                continue;
-            }
-            module.hook(m, chain -> {
-                if (!disabled && chain.getThisObject() instanceof InputMethodService ims) {
-                    commitOnSwitch(ims);
+        for (Class<?> c : new Class<?>[] {InputMethodService.class, InputMethodManager.class}) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (!SWITCH_CALLS.contains(m.getName())) {
+                    continue;
                 }
-                return chain.proceed();
-            });
-            hooked++;
+                module.hook(m, chain -> {
+                    commitOnSwitch(chain.getThisObject() instanceof InputMethodService ims
+                            ? ims : activeIme.get());
+                    return chain.proceed();
+                });
+                hooked++;
+            }
         }
-        module.info("pinyin globe switch hooks ready: " + hooked);
+        module.info("pinyin language switch hooks ready: " + hooked);
     }
 
     void hookFunnel(ClassLoader loader) throws Exception {
@@ -297,6 +320,7 @@ final class PinyinKeys {
             boolean digitOn = on.test(Prefs.PINYIN_DIGIT_RAW);
 
             boolean suppress = false;
+            boolean globe = false;
             String rewritten = null;
             int rawLen = 0;
             synchronized (lock) {
@@ -305,18 +329,28 @@ final class PinyinKeys {
                     globeCommittedAt = 0L;
                     suppress = true;
                 } else {
-                    if (text != null && digitOn && isDigitFreshLocked(now)) {
-                        String raw = composingRaw != null ? composingRaw : digitRaw;
-                        if (raw != null) {
-                            rewritten = PinyinRaw.rewrite(text, raw);
-                            if (rewritten != null) {
-                                rawLen = raw.length();
+                    String raw = null;
+                    if (isGlobeFreshLocked(now)) {
+                        raw = globeRaw;
+                        globe = true;
+                    } else if (digitOn && isDigitFreshLocked(now)) {
+                        raw = composingRaw != null ? composingRaw : digitRaw;
+                    }
+                    if (text != null && raw != null) {
+                        rewritten = PinyinRaw.rewrite(text, raw);
+                        if (rewritten != null) {
+                            rawLen = raw.length();
+                            if (globe) {
+                                globeCommittedAt = now;
                             }
                         }
                     }
                     letters.written(text, now);
                     clearComposingLocked();
                     forgetDigitLocked();
+                    if (text == null || !text.isEmpty()) {
+                        forgetGlobeLocked();
+                    }
                 }
             }
             if (suppress) {
@@ -326,7 +360,7 @@ final class PinyinKeys {
             if (rewritten != null) {
                 Object[] args = chain.getArgs().toArray();
                 args[0] = rewritten;
-                module.info("pinyin digit rewrite: " + rawLen + " raw + "
+                module.info("pinyin " + (globe ? "globe" : "digit") + " rewrite: " + rawLen + " raw + "
                         + (rewritten.length() - rawLen) + " digits");
                 return chain.proceed(args);
             }
@@ -400,24 +434,31 @@ final class PinyinKeys {
             long now = SystemClock.uptimeMillis();
             Method cm = funnelCommitText;
             boolean digitOn = on.test(Prefs.PINYIN_DIGIT_RAW);
+            boolean globe = false;
             String finishRaw = null;
             synchronized (lock) {
-                if (cm != null && digitOn && cjkComposing && isDigitFreshLocked(now)) {
-                    String raw = composingRaw != null ? composingRaw : digitRaw;
-                    if (raw != null) {
-                        finishRaw = raw;
-                        letters.written(now);
-                        clearComposingLocked();
-                        forgetDigitLocked();
+                if (cm != null && cjkComposing) {
+                    if (isGlobeFreshLocked(now)) {
+                        finishRaw = globeRaw;
+                        globe = true;
+                        globeCommittedAt = now;
+                    } else if (digitOn && isDigitFreshLocked(now)) {
+                        finishRaw = composingRaw != null ? composingRaw : digitRaw;
                     }
                 }
-                if (finishRaw == null) {
-                    letters.written(now);
-                    clearComposingLocked();
+                if (cjkComposing || composingRaw != null) {
+                    // The word was open in the field and is finished now: nothing left to write.
+                    forgetGlobeLocked();
+                }
+                letters.written(now);
+                clearComposingLocked();
+                if (finishRaw != null) {
+                    forgetDigitLocked();
                 }
             }
             if (finishRaw != null) {
-                module.info("pinyin digit finish rewrite: " + finishRaw.length() + " raw");
+                module.info("pinyin " + (globe ? "globe" : "digit") + " finish rewrite: "
+                        + finishRaw.length() + " raw");
                 own.set(Boolean.TRUE);
                 try {
                     return cm.invoke(chain.getThisObject(), finishRaw, 1);
@@ -472,6 +513,7 @@ final class PinyinKeys {
             }
             clearComposingLocked();
             forgetDigitLocked();
+            forgetGlobeLocked();
         }
     }
 
@@ -484,6 +526,7 @@ final class PinyinKeys {
             letters.clear();
             clearComposingLocked();
             forgetDigitLocked();
+            forgetGlobeLocked();
             globeCommittedAt = 0L;
         }
     }
@@ -501,6 +544,15 @@ final class PinyinKeys {
 
     private boolean isDigitFreshLocked(long now) {
         return digitAt != 0L && now >= digitAt && now - digitAt <= DIGIT_WINDOW_MS;
+    }
+
+    private void forgetGlobeLocked() {
+        globeAt = 0L;
+        globeRaw = null;
+    }
+
+    private boolean isGlobeFreshLocked(long now) {
+        return globeRaw != null && now >= globeAt && now - globeAt <= GLOBE_WINDOW_MS;
     }
 
     @SuppressWarnings("deprecation")
