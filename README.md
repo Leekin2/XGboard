@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.3.1 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.3.1)**
+**[Download v1.4 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.4)**
 
 ---
 
@@ -11,7 +11,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Keyboard
 - **Glass keyboard:** Blurred and translucent background like HyperOS frosted glass; adjustable transparency.
 - **Light & dark glass themes:** White glass in light mode, black glass in dark mode; follows the system theme.
-- **Liquid glass keys:** See-through keys, toolbar buttons, panels and key popups with softly lit edges; glow, key corners and label size are adjustable.
+- **Liquid glass keys:** See-through keys, toolbar buttons, panels and key popups with softly lit edges; glow, key corners and label size are adjustable. Buttons that other Gboard mods add get the same glass.
 - **Touch effects:** Spring key animation and a soft glow under your finger.
 - **Your own style:** Enter button color, spacebar emblem, thin icons, hidden number hints, and right-aligned toolbar buttons.
 - **Square keys:** Enter, `?123`, Shift, and Backspace match the letter key shape instead of rounded pills.
@@ -32,11 +32,17 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Pin items:** Swipe right on an item to pin it to the top.
 - **Clipboard groups:** Links, texts, etc. — double-tap the Clipboard tab to switch.
 
+### Translation & Quick Actions (optional)
+- **Better translation:** Gemini translates in Gboard's Translate box instead of Google Translate.
+- **Quick actions (✦):** A toolbar button that fixes, shortens, makes formal or casual, or translates what you typed with one tap, with undo.
+- Both are off by default and need your own free Gemini key. The text you translate or change is sent to Google's Gemini service with that key.
+
 ### Hidden Gboard Features
 - **AI Writing Tools:** Proofread, rephrase, and tone adjustments across all languages.
-- **Advanced & Natural Voice Typing:** Auto-punctuation, long dictation, on-device Turkish voice typing, instant dictation module install, and verbatim typing option.
+- **Advanced & Natural Voice Typing:** Auto-punctuation, long dictation, on-device Turkish voice typing, instant dictation module install, verbatim typing option, and optional minimize, cancel and pause buttons.
 - **Emoji Kitchen & Extra Emoji Features:** Emoji Kitchen browse/mix, smart emoji suggestions, and fast-access bar.
-- **Foldable split keyboard:** Unlocks Gboard's own split layout on the inner screen of wide or tall foldables.
+- **Foldables:** Unlocks Gboard's own split layout on the inner screen of wide or tall foldables, and can remove the empty strip a camera hole leaves when the phone is held upside down.
+- **Pinyin:** Can keep the typed letters when you press a digit, `?123` or the globe key.
 - Grammar check, inline completion (Smart Compose), key shape selection, spacebar long-press cursor touchpad, vibration strength adjustment, toggle to hide suggestions, Bluetooth microphone option, unlimited translation length, top-bar personalization, and language order menu.
 - Swipe down to dismiss the keyboard.
 - `Shift + Backspace` deletes forward.
@@ -44,6 +50,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### App
 - **Two styles:** HyperOS or Material.
 - **Five languages:** Turkish, English, Russian, Spanish, Chinese.
+- **Updates & community:** Links to the Telegram group and this page.
 
 ---
 
@@ -52,7 +59,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Klavye
 - **Cam klavye:** Arka plan HyperOS buzlu camı gibi bulanık ve şeffaf; şeffaflık ayarlanabilir.
 - **Açık ve koyu cam tema:** Açık modda beyaz, koyu modda siyah cam; klavye sistem temasını takip eder.
-- **Likit cam tuşlar:** Kenarları hafif ışıltılı, şeffaf tuşlar, araç çubuğu düğmeleri, paneller ve tuş balonları; ışıltı, tuş köşesi ve yazı boyutu ayarlanabilir.
+- **Likit cam tuşlar:** Kenarları hafif ışıltılı, şeffaf tuşlar, araç çubuğu düğmeleri, paneller ve tuş balonları; ışıltı, tuş köşesi ve yazı boyutu ayarlanabilir. Başka Gboard eklentilerinin düğmeleri de aynı camı alır.
 - **Dokunma efektleri:** Yaylı tuş animasyonu ve parmağın altında yumuşak parıltı.
 - **Kendi tarzın:** Enter tuşu rengi, boşluk tuşu görünümü, ince ikonlar, sayı ipuçlarını gizleme ve araç çubuğu düğmelerini sağa yaslama.
 - **Kare tuşlar:** Enter, `?123`, Shift ve Sil yuvarlak hap yerine harf tuşlarıyla aynı şekilde.
@@ -73,11 +80,17 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Sabitleme:** Kaydı sağa kaydırınca en üste sabitlenir.
 - **Pano grupları:** Bağlantılar, metinler, … — değiştirmek için Pano sekmesine çift dokunun.
 
+### Çeviri ve hızlı işlemler (isteğe bağlı)
+- **Daha iyi çeviri:** Gboard'un çeviri kutusunda Google Çeviri yerine Gemini çevirir.
+- **Hızlı işlemler (✦):** Yazdığını tek dokunuşla düzelten, kısaltan, resmî ya da samimi yapan veya çeviren araç çubuğu düğmesi; geri alınabilir.
+- İkisi de kapalı gelir ve kendi ücretsiz Gemini anahtarınla çalışır. Çevirdiğin veya değiştirdiğin metin bu anahtarla Google'ın Gemini servisine gönderilir.
+
 ### Gizli Gboard özellikleri
 - **Yapay Zekâ Yazma Araçları:** Gözden geçir, yeniden yaz ve ton değiştirme (tüm dillerde).
-- **Gelişmiş ve Doğal Sesle Yazma:** Otomatik noktalama, uzun dikte, cihaz üstü Türkçe sesle yazma, dikte modülünü anında indirme ve birebir yazma seçeneği.
+- **Gelişmiş ve Doğal Sesle Yazma:** Otomatik noktalama, uzun dikte, cihaz üstü Türkçe sesle yazma, dikte modülünü anında indirme, birebir yazma seçeneği ve isteğe bağlı küçültme, iptal ve duraklatma düğmeleri.
 - **Emoji Kitchen ve Ek Emoji Özellikleri:** Emoji Kitchen tarama/karıştırma, akıllı emoji önerileri ve hızlı erişim çubuğu.
-- **Katlanabilir bölünmüş klavye:** Geniş veya uzun katlanabilir telefonların iç ekranında Gboard'un kendi bölünmüş klavyesini açar.
+- **Katlanabilir telefonlar:** Geniş veya uzun modellerin iç ekranında Gboard'un kendi bölünmüş klavyesini açar; telefon ters tutulunca kamera deliğinin bıraktığı boş şeridi kaldırabilir.
+- **Pinyin:** Rakama, `?123` veya küre tuşuna basınca yazılan harfleri koruyabilir.
 - Dilbilgisi denetimi, satır içi tamamlama (Smart Compose), tuş şekli seçimi, boşluğa uzun basınca imleç dokunmatik alanı, titreşim gücü ayarı, önerileri kapatma düğmesi, Bluetooth mikrofon seçeneği, çeviri karakter sınırını kaldırma, üst çubuk kişiselleştirme ve dil sıralama menüsü.
 - Klavyeyi aşağı kaydırarak kapatma.
 - `Shift + Sil` ileriye doğru siler.
@@ -85,6 +98,7 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 ### Uygulama
 - **İki görünüm:** HyperOS veya Material.
 - **Beş dil:** Türkçe, İngilizce, Rusça, İspanyolca, Çince.
+- **Güncellemeler ve topluluk:** Telegram grubu ve bu sayfanın bağlantısı.
 
 ---
 

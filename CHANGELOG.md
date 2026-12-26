@@ -1,3 +1,34 @@
+# XGboard 1.4
+
+Gemini ile daha iyi çeviri, yazını tek dokunuşla düzelten ✦ düğmesi, sesle yazma için yeni düğmeler ve bütün araç çubuğu düğmelerinde cam. Yeni ayarların hepsi kapalı gelir; istediğini kendin açarsın.
+
+## Yenilikler
+- **Daha iyi çeviri:** Gboard'un çeviri kutusunda artık Google Çeviri yerine Gemini çevirebilir. Önce Google'ın hızlı çevirisi görünür, hemen ardından Gemini'ninki gelir; Gemini yanıt vermezse Google'ın çevirisi kalır. *Yazma ve çeviri > Daha iyi çeviri*.
+- **Hızlı işlemler düğmesi (✦):** Araç çubuğuna gelir; yazdığını tek dokunuşla düzeltir, kısaltır, resmî ya da samimi yapar veya çevirir. Sonucu *Geri al* ile eski haline döndürebilirsin. *Yazma ve çeviri > Hızlı işlemler düğmesi (✦)*.
+- **Sesle yazma düğmeleri:** *Doğal sesli dikte (Rambler)* açıkken ses çubuğunu küçültebilir, iptal edebilir veya dikteye ara verip sonra devam edebilirsin. *Sesle yazma > Küçültme ve iptal düğmeleri* ve *Duraklatma düğmesi*.
+- **Katlanabilir telefonlar:** Telefon ters tutulunca kamera deliğinin alt barın üstünde bıraktığı boş şerit kaldırılabilir. *Diğer Gboard ayarları > Alt kamera deliği boşluğunu kaldır*.
+- **Pinyin ile Çince yazanlar:** Kelimenin ortasında rakama, `?123` veya küre tuşuna basınca yazılan harfler kalabilir (örn. x256). *Diğer Gboard ayarları* altında iki ayrı ayar.
+- **Güncellemeler ve topluluk:** Ana sayfanın en altında Telegram grubu, GitHub sayfası ve tamamen isteğe bağlı bir kahve seçeneği var.
+
+## Düzeltmeler
+- **Her düğmede cam:** Başka Gboard eklentilerinin araç çubuğuna, panellere ve ses çubuğuna koyduğu düğmeler artık kendiliğinden aynı cam daireyi alır. Küçültülmüş ses çubuğu da şeffaf cam.
+- **Boşluk ve Enter tuşu:** `?123` veya panodan harflere dönünce bu tuşlar artık biraz genişlemiyor.
+- **Yüzen klavye:** Sürüklerken cam artık parmağın gerisinde kalmıyor.
+
+## Gemini anahtarı hakkında
+- *Daha iyi çeviri* ve ✦, kendi ücretsiz Gemini anahtarınla çalışır; Google hesabı yeter, kart gerekmez. XGboard'daki *Ücretsiz anahtar al* düğmesi doğru sayfayı açar.
+- Çevirdiğin veya değiştirdiğin metin Google'ın Gemini servisine gönderilir. Ücretsiz planda Google bu metni ürünlerini geliştirmek için kullanabilir ve çalışanları okuyabilir; gizli veya kişisel şeyleri bununla gönderme.
+- Ücretsiz planın günlük bir sınırı var. Sınır dolunca çeviri kutusu Google Çeviri ile devam eder.
+- Google, Gemini'yi her ülkede sunmuyor ve kendi kullanım şartları geçerli. *Başka servis kullan* ile OpenAI biçimini destekleyen başka bir servisin adresini girebilirsin.
+
+## Test durumu
+- HyperOS yüklü bir telefonda Gboard 18.8.4 ile ve Android 17 emülatöründe denendi.
+- Yalnızca emülatörde denenenler: başka eklentilerin düğmelerindeki cam, Arapça araç çubuğu ve katlanabilir telefon ayarı.
+- Tablette henüz denenmedi.
+- Bir sorun görürsen ekran görüntüsü, telefon modeli, HyperOS ve Gboard sürümüyle birlikte bildir.
+
+---
+
 # XGboard 1.3.1
 
 1.3 üzerine küçük bir güncelleme: katlanabilir telefonlar için isteğe bağlı bir ayar eklendi. Gerisi 1.3 ile aynı.
