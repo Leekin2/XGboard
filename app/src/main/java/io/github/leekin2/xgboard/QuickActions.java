@@ -486,7 +486,14 @@ final class QuickActions {
         float keyCx = keyLeft + keyW * 0.5f;
         float keyCy = keyTop + keyH * 0.5f;
 
-        float tx = keyCx > hostW * 0.5f ? (keyLeft - btnW) : (keyLeft + keyW);
+        boolean before = keyCx > hostW * 0.5f;
+        float tx = before ? (keyLeft - btnW) : (keyLeft + keyW);
+        // Another add-on may already have its own button there: ✦ goes next to it then.
+        for (int i = 0; i < 3; i++) {
+            View other = findButtonAt(host, holder, tx, btnW);
+            if (other == null) break;
+            tx = before ? tmpPlace[0] - btnW : tmpPlace[0] + other.getWidth();
+        }
         float ty = clampY(keyCy - btnH * 0.5f, hostH, btnH);
         if (tx < -1f || tx + btnW > hostW + 1f) {
             setInvisible(btn);
@@ -539,6 +546,30 @@ final class QuickActions {
         View power = powerKeyRef.get();
         if (isAnchorUsable(power, host)) {
             return power;
+        }
+        return null;
+    }
+
+    /**
+     * A button that stands where ✦ would go, in one of the rows between the tools and the host.
+     * Leaves its place in {@code tmpPlace}. Runs before every frame and allocates nothing.
+     */
+    private View findButtonAt(ViewGroup host, View holder, float left, int width) {
+        View own = sparkleButtonRef.get();
+        int max = BarIcon.dp(host.getContext(), 72f);
+        View inner = holder;
+        while (inner != host && inner.getParent() instanceof ViewGroup row) {
+            for (int i = 0, n = row.getChildCount(); i < n; i++) {
+                View v = row.getChildAt(i);
+                if (v == inner || v == own || !v.isClickable() || v.getVisibility() != View.VISIBLE
+                        || v.getWidth() <= 0 || v.getWidth() > max
+                        || !BarOverlay.placeIn(host, v, tmpPlace)) {
+                    continue;
+                }
+                float mid = tmpPlace[0] + v.getWidth() * 0.5f;
+                if (mid > left && mid < left + width) return v;
+            }
+            inner = row;
         }
         return null;
     }

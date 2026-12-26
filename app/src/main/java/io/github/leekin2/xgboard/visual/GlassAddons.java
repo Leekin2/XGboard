@@ -263,7 +263,8 @@ final class GlassAddons {
             sink.add(view, FOREIGN_BAR_CHIP_TAG, chipKind);
             return;
         }
-        if (view != barRoot && view.isClickable() && !hasVisibleNonEmptyText(view, 0)) {
+        if (view != barRoot && (view.isClickable() || isSwitchedOffButton(view))
+                && !hasVisibleNonEmptyText(view, 0)) {
             int w = view.getWidth();
             int h = view.getHeight();
             if (w > 0 && h > 0 && w <= max60 && h <= max60) {
@@ -280,6 +281,11 @@ final class GlassAddons {
                         chipKind, circlePillKind, surfaceKind, sink);
             }
         }
+    }
+
+    /** Undo with nothing to undo takes no taps, but it still stands in the row like the others. */
+    private static boolean isSwitchedOffButton(View view) {
+        return !view.isEnabled() && view instanceof ViewGroup && hasGraphic(view);
     }
 
     private static boolean isForeignTextPill(View view, View barRoot, int max60) {

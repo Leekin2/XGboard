@@ -2074,6 +2074,9 @@ public final class GlassVisualRuntime {
                                     : ((headerHeightPx > 0
                                             && isDescendantOfDeep(pillTarget, headerArea, 10))
                                             ? headerHeightPx : 0);
+                            if (isUnknownBtn && !isMinimizedBar) {
+                                maxH = matchRowPillHeight(pillTarget, maxH, state);
+                            }
                             pillGlass.setPillConstraints(maxH, !hasVisibleNonEmptyText(pillTarget));
                             if (isHeaderSlot(pillTarget)) {
                                 watchHeaderSlotFrames(v, pillTarget, state);
@@ -3584,6 +3587,25 @@ public final class GlassVisualRuntime {
 
     private static boolean isGlassDrawable(Drawable d) {
         return d instanceof GlassKeyDrawable || d instanceof GlassActionKeyDrawable;
+    }
+
+    /** Panels have smaller circles than the toolbar; an added button takes the size used there. */
+    private static int matchRowPillHeight(View button, int maxH, SessionState state) {
+        View host = button;
+        while (host != null && !GlassAddons.isHeaderHost(host)) {
+            host = host.getParent() instanceof View p ? p : null;
+        }
+        if (host == null) return maxH;
+        int best = maxH;
+        for (View pill : state.claimedPillHosts.keySet()) {
+            int h = pill.getHeight();
+            if (pill != button && h > 0 && (best <= 0 || h < best)
+                    && !state.unknownButtons.containsKey(pill)
+                    && isDescendantOfDeep(pill, host, 12)) {
+                best = h;
+            }
+        }
+        return best;
     }
 
     private static boolean isAlreadyStyledUnknownChain(View target, SessionState state) {
