@@ -2893,13 +2893,13 @@ public final class GlassVisualRuntime {
         if (bg instanceof GlassActionKeyDrawable act) {
             Drawable orig = act.getOriginal();
             Drawable saved = state.replacedBackgrounds.remove(view);
-            view.setBackground(orig != null ? orig : saved);
+            swapKeyBackground(view, orig != null ? orig : saved);
         } else if (bg instanceof GlassKeyDrawable gl) {
             Drawable orig = gl.getOriginal();
             Drawable saved = state.replacedBackgrounds.remove(view);
-            view.setBackground(orig != null ? orig : saved);
+            swapKeyBackground(view, orig != null ? orig : saved);
         } else if (state.replacedBackgrounds.containsKey(view)) {
-            view.setBackground(state.replacedBackgrounds.remove(view));
+            swapKeyBackground(view, state.replacedBackgrounds.remove(view));
         }
         if (state.replacedForegrounds.containsKey(view)) {
             view.setForeground(state.replacedForegrounds.remove(view));
@@ -3654,7 +3654,7 @@ public final class GlassVisualRuntime {
                 if (cur instanceof GlassKeyDrawable gl
                         && gl.getRole() == GlassKeyDrawable.ROLE_CIRCLE_PILL) {
                     Drawable orig = state.replacedBackgrounds.remove(v);
-                    v.setBackground(gl.getOriginal() != null ? gl.getOriginal() : orig);
+                    swapKeyBackground(v, gl.getOriginal() != null ? gl.getOriginal() : orig);
                     if (state.replacedForegrounds.containsKey(v)) {
                         v.setForeground(state.replacedForegrounds.remove(v));
                     }
@@ -3811,9 +3811,28 @@ public final class GlassVisualRuntime {
             } else if (!state.replacedBackgrounds.containsKey(v)) {
                 state.replacedBackgrounds.put(v, bg);
             }
-            v.setBackgroundColor(Color.TRANSPARENT);
+            swapKeyBackground(v, new ColorDrawable(Color.TRANSPARENT));
         }
         clearRedundantForeground(v, state);
+    }
+
+    /**
+     * Changes the background of a key and nothing else. Android also takes the padding from the
+     * background, at once or when the key comes back on the screen. The space and Enter keys would
+     * lose the side padding Gboard gives them, and their glass would get wider.
+     */
+    private static void swapKeyBackground(View v, Drawable background) {
+        boolean padded = hasPadding(v.getBackground()) || hasPadding(background);
+        int left = v.getPaddingLeft();
+        int top = v.getPaddingTop();
+        int right = v.getPaddingRight();
+        int bottom = v.getPaddingBottom();
+        v.setBackground(background);
+        if (padded) v.setPadding(left, top, right, bottom);
+    }
+
+    private static boolean hasPadding(Drawable d) {
+        return d != null && d.getPadding(new Rect());
     }
 
     private static void clearRedundantBackground(View v, SessionState state) {
@@ -3824,7 +3843,7 @@ public final class GlassVisualRuntime {
         if (!state.replacedBackgrounds.containsKey(v)) {
             state.replacedBackgrounds.put(v, bg);
         }
-        v.setBackgroundColor(Color.TRANSPARENT);
+        swapKeyBackground(v, new ColorDrawable(Color.TRANSPARENT));
     }
 
     private static void clearRedundantForeground(View v, SessionState state) {
@@ -4572,7 +4591,7 @@ public final class GlassVisualRuntime {
                     Drawable cur = v.getBackground();
                     Drawable restore = (cur instanceof GlassKeyDrawable gl && gl.getOriginal() != null)
                             ? gl.getOriginal() : e.getValue();
-                    v.setBackground(restore);
+                    swapKeyBackground(v, restore);
                     bgIt.remove();
                 }
             } catch (Throwable ignored) {
@@ -4768,7 +4787,7 @@ public final class GlassVisualRuntime {
                             ? gl.getOriginal()
                             : (cur instanceof GlassActionKeyDrawable act && act.getOriginal() != null
                                     ? act.getOriginal() : e.getValue());
-                    v.setBackground(restore);
+                    swapKeyBackground(v, restore);
                 }
             } catch (Throwable ignored) { }
         }
