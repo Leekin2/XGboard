@@ -2,7 +2,7 @@
 
 LSPosed module for Gboard on Xiaomi HyperOS.
 
-**[Download v1.4 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.4)**
+**[Download v1.5 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.5)**
 
 ---
 
@@ -20,9 +20,9 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Full-screen keyboard optimization:** Connects Gboard to Xiaomi's keyboard bottom bar (clipboard, keyboard switcher).
 
 ### Bottom Bar
-- **Compact bottom bar:** Shrinks Xiaomi's bottom bar from `55 dp` to `36 dp` while keeping both buttons.
+- **Compact bottom bar:** Shrinks Xiaomi's bottom bar from `55 dp` to `36 dp` while keeping both buttons; the height is adjustable from `30 dp` to `55 dp`.
 - **Frosted glass bar:** Uses the same glass effect as the keyboard; clipboard items scroll behind it.
-- **Enhanced shortcuts:** Arc menu, persistent Emoji shortcut, and Gboard language switch support.
+- **Enhanced shortcuts:** Arc menu, persistent Emoji shortcut, and Gboard language switch support; every shortcut can also be picked in HyperOS's keyboard shortcut settings.
 - **Cursor bar:** Positioned higher so it does not touch the gesture indicator.
 
 ### Clipboard
@@ -68,9 +68,9 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **Tam ekran klavye optimizasyonu:** Gboard'u Xiaomi'nin klavye alt barına bağlar (pano, klavye değiştirici).
 
 ### Alt bar
-- **İnce alt bar:** Xiaomi'nin alt barı `55 dp`'den `36 dp`'ye iner, iki düğme de kalır.
+- **İnce alt bar:** Xiaomi'nin alt barı `55 dp`'den `36 dp`'ye iner, iki düğme de kalır; yüksekliği `30–55 dp` arasında ayarlanabilir.
 - **Buzlu cam bar:** Bar da klavyeyle aynı camı kullanır; pano kayıtları arkasından akar.
-- **Gelişmiş kısayollar:** Yay menü, kalıcı Emoji kısayolu ve Gboard dil değiştirme desteği.
+- **Gelişmiş kısayollar:** Yay menü, kalıcı Emoji kısayolu ve Gboard dil değiştirme desteği; bütün kısayollar HyperOS'un klavye kısayolları ayarından da seçilebilir.
 - **İmleç çubuğu:** Daha yukarıda, hareket çizgisine değmez.
 
 ### Pano

@@ -1,3 +1,24 @@
+# XGboard 1.5
+
+Alt barın yüksekliğini artık sen seçiyorsun, bütün kısayollar HyperOS ayarlarında da çıkıyor ve açık duran klavye artık boşuna çalışmıyor.
+
+## Yenilikler
+- **Bar yüksekliği:** İnce alt bar için `30 dp` ile `55 dp` arası bir kaydırıcı geldi (varsayılan `36 dp`); hareket çizgisine yer açabilirsin. *Gelişmiş klavye barı > Bar yüksekliği*.
+- **Kısayollar HyperOS ayarlarında:** XGboard'un 13 kısayolu artık HyperOS'un kendi klavye kısayolları sayfasından da seçilebiliyor.
+
+## Düzeltmeler
+- **Daha az yük:** Klavye açıkken hiçbir şey olmasa da ekran sürekli yeniden çiziliyordu. Artık durunca duruyor. Pano paneli geç açılan telefonlarda da işe yarayabilir.
+- **Açık tema:** Emoji paneli artık gri değil, açık renkli ve okunaklı.
+- **Sembol sayfası:** Sayfa değiştirme tuşunda Shift oku yerine artık `=\<` ve `?123` yazıyor.
+- **Mikrofon düğmesi:** Şifre ve sayı kutularından sonra dairesi artık parlaklaşmıyor.
+- **Kısayol seçme listesi:** Son satır artık diğerlerinden geniş değil.
+
+## Test durumu
+- HyperOS yüklü bir telefonda Gboard 18.8.4 ile, dik ve yatay ekranda, açık ve koyu temada denendi. Tablette henüz denenmedi.
+- Bir sorun görürsen ekran görüntüsü, telefon modeli, HyperOS ve Gboard sürümüyle birlikte bildir.
+
+---
+
 # XGboard 1.4
 
 Gemini ile daha iyi çeviri, yazını tek dokunuşla düzelten ✦ düğmesi, sesle yazma için yeni düğmeler ve bütün araç çubuğu düğmelerinde cam. Yeni ayarların hepsi kapalı gelir; istediğini kendin açarsın.
