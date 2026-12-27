@@ -1,3 +1,21 @@
+# XGboard 1.5.1
+
+1.5 üzerine küçük bir güncelleme: uygulamadaki bağış seçenekleri kendi sayfasına taşındı ve ufak bir görüntü hatası düzeltildi. Klavye tarafı 1.5 ile aynı.
+
+## Yenilikler
+- **Bağış hesapları:** Ana sayfadaki yeni kart ayrı bir sayfa açar; Buy Me a Coffee, GitHub Sponsors ve USDT orada. Tamamen isteğe bağlı, hiçbir özellik buna bağlı değil. *Güncellemeler ve topluluk* bölümünde artık yalnız Telegram ve GitHub var.
+
+## Düzeltmeler
+- **Material görünümü:** Alttaki sekme çubuğunun buzlu camı, liste kaydırılınca arkasındaki yerine başka bir satırı gösteriyordu. Artık gerçekten arkasındakini gösteriyor.
+
+## Test durumu
+- HyperOS yüklü bir telefonda Gboard 18.8.4 ile denendi: kart, yeni sayfa ve geri dönüş çalışıyor, klavye 1.5'tekiyle aynı.
+- Yalnızca emülatörde denenenler: Material görünümündeki düzeltme, koyu tema, yatay ekran ve diğer diller.
+- Tablette henüz denenmedi.
+- Bir sorun görürsen ekran görüntüsü, telefon modeli, HyperOS ve Gboard sürümüyle birlikte bildir.
+
+---
+
 # XGboard 1.5
 
 Alt barın yüksekliğini artık sen seçiyorsun, bütün kısayollar HyperOS ayarlarında da çıkıyor ve açık duran klavye artık boşuna çalışmıyor.
