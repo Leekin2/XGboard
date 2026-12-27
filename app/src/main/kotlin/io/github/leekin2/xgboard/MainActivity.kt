@@ -2243,12 +2243,13 @@ class MainActivity : ComponentActivity() {
                 key(tab) {
                     Box(
                         Modifier.fillMaxSize()
+                            // Before the padding: the folding top bar moves the padded box, the glass below would keep the old place
+                            .then(if (look.blur) Modifier.layerBackdrop(backdrop).background(background) else Modifier)
                             .padding(
                                 start = padding.calculateStartPadding(dir),
                                 top = padding.calculateTopPadding(),
                                 end = padding.calculateEndPadding(dir)
                             )
-                            .then(if (look.blur) Modifier.layerBackdrop(backdrop).background(background) else Modifier)
                             .verticalScroll(rememberScrollState()),
                         contentAlignment = Alignment.TopCenter
                     ) {
