@@ -262,9 +262,9 @@ public final class GlassVectorIcons {
             return ICON_MIC;
         }
 
-        // 4) 3-state Shift / Shifted / CapsLock (tag + resource ID + live uppercase state).
-        if (tag.contains(".for-capslock-key") || tag.contains(".for-shift-key")
-                || hasAncestorResIdHint(iv, "key_pos_shift")) {
+        // 4) 3-state Shift / Shifted / CapsLock (tag + live uppercase state). Not by key position:
+        //    on the symbol pages that key switches the page and shows Gboard's own =\< or ?123.
+        if (tag.contains(".for-capslock-key") || tag.contains(".for-shift-key")) {
             boolean parentCapsTag = false;
             boolean parentSelected = false;
             boolean parentActivated = false;

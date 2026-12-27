@@ -2053,6 +2053,7 @@ public final class GlassVisualRuntime {
                             break;
                         }
                         claimedPillHosts.put(pillTarget, Boolean.TRUE);
+                        releaseOuterPill(pillTarget, state);
                         if (HEADER_ADDON_TAG.equals(t.tag)) fitHeaderAddonHeight(pillTarget);
                         if (isForeignIcon) GlassAddons.levelBarIcon(pillTarget);
                         clearToolbarNestedDrawables(pillTarget, v, t.tag, state);
@@ -3747,6 +3748,23 @@ public final class GlassVisualRuntime {
             if (isDescendantOf(existing, candidate)) return true;
         }
         return false;
+    }
+
+    /**
+     * The crossed-out mic of password and number fields gets its circle on the key itself, the normal
+     * mic on a frame inside that key. Drops the circle left on the key, or both show and look brighter.
+     */
+    private static void releaseOuterPill(View pillTarget, SessionState state) {
+        View cur = pillTarget;
+        for (int depth = 0; depth < 4 && !isSoftKeyWrapper(cur); depth++) {
+            if (!(cur.getParent() instanceof View parent)) return;
+            cur = parent;
+            if (cur.getBackground() instanceof GlassKeyDrawable old
+                    && old.getRole() == GlassKeyDrawable.ROLE_CIRCLE_PILL) {
+                Drawable saved = state.replacedBackgrounds.remove(cur);
+                swapKeyBackground(cur, old.getOriginal() != null ? old.getOriginal() : saved);
+            }
+        }
     }
 
     private static void clearToolbarNestedDrawables(
