@@ -59,6 +59,16 @@ final class XiaomiSlotActions {
             "Copy", "Cut", "Select all", "Undo",
             "Redo", "Jump to start", "Jump to end", "Clear text", "Copy / Paste"
     };
+    /** What each action does, in the order of {@link #CUSTOM_VALUES}; shown on the settings page. */
+    static final String[] CUSTOM_DESCRIPTIONS = {
+            "Tap to open emoji", "Tap to translate while typing", "Tap to close the keyboard",
+            "Tap to paste the last copied text",
+            "Tap to copy the selected text, or all of it if nothing is selected",
+            "Tap to cut the selected text, or all of it if nothing is selected",
+            "Tap to select all text", "Tap to undo the last change", "Tap to bring back what was undone",
+            "Tap to move the cursor to the start of the text", "Tap to move the cursor to the end of the text",
+            "Tap to delete all text", "Tap to copy, tap again to paste"
+    };
     static final int[] CUSTOM_ICONS = {
             XiaomiLineIcon.EMOJI, XiaomiLineIcon.TRANSLATE, XiaomiLineIcon.COLLAPSE, XiaomiLineIcon.CLIPBOARD,
             XiaomiLineIcon.COPY, XiaomiLineIcon.CUT, XiaomiLineIcon.SELECT_ALL, XiaomiLineIcon.UNDO,
@@ -646,6 +656,7 @@ final class XiaomiSlotActions {
             grid.setPadding(Math.round(8.0f * d), Math.round(6.0f * d), Math.round(8.0f * d), Math.round(10.0f * d));
 
             int count = Math.min(values.size(), titles.size());
+            int m = Math.round(2.0f * d);
             LinearLayout row = null;
             for (int i = 0; i < count; i++) {
                 if (i % 4 == 0) {
@@ -713,13 +724,15 @@ final class XiaomiSlotActions {
                 });
 
                 LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-                int m = Math.round(2.0f * d);
                 tileLp.setMargins(m, m, m, m);
                 row.addView(tile, tileLp);
             }
             if (row != null) {
                 for (int c = row.getChildCount(); c < 4; c++) {
-                    row.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1.0f));
+                    // Same side margins as a tile, or the tiles of the last row come out wider.
+                    LinearLayout.LayoutParams gapLp = new LinearLayout.LayoutParams(0, 1, 1.0f);
+                    gapLp.setMargins(m, 0, m, 0);
+                    row.addView(new View(ctx), gapLp);
                 }
             }
             int edge = Math.round(16.0f * d);

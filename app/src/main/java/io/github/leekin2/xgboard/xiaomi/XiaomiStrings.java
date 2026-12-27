@@ -8,7 +8,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Localized labels for the 13 extra bar actions, clipboard pin controls, and feedback toasts.
+ * Localized names and descriptions of the 13 extra bar actions, clipboard pin controls, and
+ * feedback toasts.
  * Supports Turkish directly plus 12 built-in locales with English fallback.
  */
 public final class XiaomiStrings {
@@ -61,6 +62,21 @@ public final class XiaomiStrings {
         put("Check your Gemini key in XGboard", "تحقق من مفتاح Gemini في XGboard", "Prüfe deinen Gemini-Schlüssel in XGboard", "Revisa tu clave de Gemini en XGboard", "کلید Gemini خود را در XGboard بررسی کنید", "Periksa kunci Gemini di XGboard", "Verifique sua chave do Gemini no XGboard", "Проверьте ключ Gemini в XGboard", "Перевірте ключ Gemini в XGboard", "Kiểm tra khóa Gemini trong XGboard", "请检查 XGboard 中的 Gemini 密钥", "請檢查 XGboard 中的 Gemini 金鑰");
         put("The text changed, nothing was replaced", "تغيّر النص ولم يُستبدل شيء", "Text geändert, nichts ersetzt", "El texto cambió, no se reemplazó nada", "متن تغییر کرد، چیزی جایگزین نشد", "Teks berubah, tidak ada yang diganti", "O texto mudou, nada foi substituído", "Текст изменился, замена отменена", "Текст змінився, нічого не замінено", "Văn bản đã đổi, chưa thay thế", "文本已变化，未替换", "文字已變更，未替換");
 
+        // What each extra action does, shown under its name on HyperOS's shortcut settings page.
+        put("Tap to open emoji", "انقر لفتح الرموز التعبيرية", "Antippen, um Emojis zu öffnen", "Pulsa para abrir los emojis", "برای باز کردن ایموجی\u200cها ضربه بزنید", "Ketuk untuk membuka emoji", "Toque para abrir os emojis", "Нажмите, чтобы открыть эмодзи", "Торкніться, щоб відкрити емодзі", "Nhấn để mở biểu tượng cảm xúc", "轻点即可打开表情", "輕點即可開啟表情符號");
+        put("Tap to translate while typing", "انقر للترجمة أثناء الكتابة", "Antippen, um beim Tippen zu übersetzen", "Pulsa para traducir mientras escribes", "برای ترجمه هنگام نوشتن ضربه بزنید", "Ketuk untuk menerjemahkan saat mengetik", "Toque para traduzir enquanto digita", "Нажмите, чтобы переводить при вводе", "Торкніться, щоб перекладати під час введення", "Nhấn để dịch trong khi gõ", "轻点即可边输入边翻译", "輕點即可邊輸入邊翻譯");
+        put("Tap to close the keyboard", "انقر لإغلاق لوحة المفاتيح", "Antippen, um die Tastatur zu schließen", "Pulsa para cerrar el teclado", "برای بستن صفحه\u200cکلید ضربه بزنید", "Ketuk untuk menutup keyboard", "Toque para fechar o teclado", "Нажмите, чтобы закрыть клавиатуру", "Торкніться, щоб закрити клавіатуру", "Nhấn để đóng bàn phím", "轻点即可收起键盘", "輕點即可收起鍵盤");
+        put("Tap to paste the last copied text", "انقر للصق آخر نص تم نسخه", "Antippen, um den zuletzt kopierten Text einzufügen", "Pulsa para pegar el último texto copiado", "برای جای\u200cگذاری آخرین متن کپی\u200cشده ضربه بزنید", "Ketuk untuk menempelkan teks yang terakhir disalin", "Toque para colar o último texto copiado", "Нажмите, чтобы вставить последний скопированный текст", "Торкніться, щоб вставити останній скопійований текст", "Nhấn để dán văn bản sao chép gần nhất", "轻点即可粘贴最近复制的文本", "輕點即可貼上最近複製的文字");
+        put("Tap to copy the selected text, or all of it if nothing is selected", "انقر لنسخ النص المحدد، أو النص كله إذا لم تحدد شيئًا", "Antippen, um den markierten Text zu kopieren, ohne Markierung den ganzen Text", "Pulsa para copiar el texto seleccionado, o todo si no hay nada seleccionado", "برای کپی متن انتخاب\u200cشده ضربه بزنید؛ اگر چیزی انتخاب نشده باشد، کل متن کپی می\u200cشود", "Ketuk untuk menyalin teks yang dipilih, atau semuanya jika tidak ada yang dipilih", "Toque para copiar o texto selecionado, ou todo o texto se nada estiver selecionado", "Нажмите, чтобы скопировать выделенный текст, а без выделения — весь текст", "Торкніться, щоб скопіювати виділений текст, а без виділення — весь текст", "Nhấn để sao chép văn bản đã chọn, hoặc toàn bộ nếu chưa chọn gì", "轻点即可复制选中的文本，未选中时复制全部", "輕點即可複製選取的文字，未選取時複製全部");
+        put("Tap to cut the selected text, or all of it if nothing is selected", "انقر لقص النص المحدد، أو النص كله إذا لم تحدد شيئًا", "Antippen, um den markierten Text auszuschneiden, ohne Markierung den ganzen Text", "Pulsa para cortar el texto seleccionado, o todo si no hay nada seleccionado", "برای برش متن انتخاب\u200cشده ضربه بزنید؛ اگر چیزی انتخاب نشده باشد، کل متن برش داده می\u200cشود", "Ketuk untuk memotong teks yang dipilih, atau semuanya jika tidak ada yang dipilih", "Toque para recortar o texto selecionado, ou todo o texto se nada estiver selecionado", "Нажмите, чтобы вырезать выделенный текст, а без выделения — весь текст", "Торкніться, щоб вирізати виділений текст, а без виділення — весь текст", "Nhấn để cắt văn bản đã chọn, hoặc toàn bộ nếu chưa chọn gì", "轻点即可剪切选中的文本，未选中时剪切全部", "輕點即可剪下選取的文字，未選取時剪下全部");
+        put("Tap to select all text", "انقر لتحديد النص كله", "Antippen, um den ganzen Text auszuwählen", "Pulsa para seleccionar todo el texto", "برای انتخاب کل متن ضربه بزنید", "Ketuk untuk memilih semua teks", "Toque para selecionar todo o texto", "Нажмите, чтобы выделить весь текст", "Торкніться, щоб виділити весь текст", "Nhấn để chọn toàn bộ văn bản", "轻点即可选中全部文本", "輕點即可選取全部文字");
+        put("Tap to undo the last change", "انقر للتراجع عن آخر تغيير", "Antippen, um die letzte Änderung rückgängig zu machen", "Pulsa para deshacer el último cambio", "برای واگرد آخرین تغییر ضربه بزنید", "Ketuk untuk mengurungkan perubahan terakhir", "Toque para desfazer a última alteração", "Нажмите, чтобы отменить последнее изменение", "Торкніться, щоб скасувати останню зміну", "Nhấn để hoàn tác thay đổi gần nhất", "轻点即可撤销上一步更改", "輕點即可復原上一步變更");
+        put("Tap to bring back what was undone", "انقر لاستعادة ما تم التراجع عنه", "Antippen, um das Rückgängiggemachte wiederherzustellen", "Pulsa para recuperar lo que deshiciste", "برای برگرداندن آنچه واگرد شده ضربه بزنید", "Ketuk untuk mengembalikan yang telah diurungkan", "Toque para refazer o que foi desfeito", "Нажмите, чтобы вернуть отменённое", "Торкніться, щоб повернути скасоване", "Nhấn để làm lại thao tác vừa hoàn tác", "轻点即可恢复刚撤销的内容", "輕點即可重做剛復原的內容");
+        put("Tap to move the cursor to the start of the text", "انقر لنقل المؤشر إلى بداية النص", "Antippen, um den Cursor an den Textanfang zu setzen", "Pulsa para llevar el cursor al inicio del texto", "برای بردن مکان\u200cنما به ابتدای متن ضربه بزنید", "Ketuk untuk memindahkan kursor ke awal teks", "Toque para levar o cursor ao início do texto", "Нажмите, чтобы переместить курсор в начало текста", "Торкніться, щоб перемістити курсор на початок тексту", "Nhấn để đưa con trỏ về đầu văn bản", "轻点即可将光标移到文本开头", "輕點即可將游標移至文字開頭");
+        put("Tap to move the cursor to the end of the text", "انقر لنقل المؤشر إلى نهاية النص", "Antippen, um den Cursor ans Textende zu setzen", "Pulsa para llevar el cursor al final del texto", "برای بردن مکان\u200cنما به انتهای متن ضربه بزنید", "Ketuk untuk memindahkan kursor ke akhir teks", "Toque para levar o cursor ao final do texto", "Нажмите, чтобы переместить курсор в конец текста", "Торкніться, щоб перемістити курсор у кінець тексту", "Nhấn để đưa con trỏ về cuối văn bản", "轻点即可将光标移到文本末尾", "輕點即可將游標移至文字結尾");
+        put("Tap to delete all text", "انقر لحذف النص كله", "Antippen, um den ganzen Text zu löschen", "Pulsa para borrar todo el texto", "برای پاک کردن کل متن ضربه بزنید", "Ketuk untuk menghapus semua teks", "Toque para apagar todo o texto", "Нажмите, чтобы удалить весь текст", "Торкніться, щоб видалити весь текст", "Nhấn để xóa toàn bộ văn bản", "轻点即可删除全部文本", "輕點即可刪除全部文字");
+        put("Tap to copy, tap again to paste", "انقر للنسخ، وانقر مجددًا للصق", "Antippen zum Kopieren, nochmal antippen zum Einfügen", "Pulsa para copiar y otra vez para pegar", "برای کپی ضربه بزنید و برای جای\u200cگذاری دوباره ضربه بزنید", "Ketuk untuk menyalin, ketuk lagi untuk menempel", "Toque para copiar, toque de novo para colar", "Нажмите, чтобы скопировать, и ещё раз, чтобы вставить", "Торкніться, щоб скопіювати, і ще раз, щоб вставити", "Nhấn để sao chép, nhấn lần nữa để dán", "轻点复制，再次轻点粘贴", "輕點複製，再次輕點貼上");
+
         String[][] trPairs = {
                 {"Emoji", "Emoji"}, {"Translate", "Çevir"}, {"Hide keyboard", "Klavyeyi gizle"},
                 {"Paste", "Yapıştır"}, {"Copy", "Kopyala"}, {"Cut", "Kes"}, {"Select all", "Tümünü seç"},
@@ -84,7 +100,20 @@ public final class XiaomiStrings {
                 {"No answer, try again", "Yanıt gelmedi, tekrar dene"},
                 {"Limit reached, try again later", "Sınır doldu, biraz sonra dene"},
                 {"Check your Gemini key in XGboard", "XGboard'daki Gemini anahtarını kontrol et"},
-                {"The text changed, nothing was replaced", "Metin değişti, bir şey değiştirilmedi"}
+                {"The text changed, nothing was replaced", "Metin değişti, bir şey değiştirilmedi"},
+                {"Tap to open emoji", "Emojileri açmak için dokunun"},
+                {"Tap to translate while typing", "Yazarken çeviri yapmak için dokunun"},
+                {"Tap to close the keyboard", "Klavyeyi kapatmak için dokunun"},
+                {"Tap to paste the last copied text", "Son kopyalanan metni yapıştırmak için dokunun"},
+                {"Tap to copy the selected text, or all of it if nothing is selected", "Seçili metni kopyalamak için dokunun, seçim yoksa tümü kopyalanır"},
+                {"Tap to cut the selected text, or all of it if nothing is selected", "Seçili metni kesmek için dokunun, seçim yoksa tümü kesilir"},
+                {"Tap to select all text", "Tüm metni seçmek için dokunun"},
+                {"Tap to undo the last change", "Son değişikliği geri almak için dokunun"},
+                {"Tap to bring back what was undone", "Geri alınanı yeniden getirmek için dokunun"},
+                {"Tap to move the cursor to the start of the text", "İmleci metnin başına götürmek için dokunun"},
+                {"Tap to move the cursor to the end of the text", "İmleci metnin sonuna götürmek için dokunun"},
+                {"Tap to delete all text", "Tüm metni silmek için dokunun"},
+                {"Tap to copy, tap again to paste", "Kopyalamak için dokunun, yapıştırmak için tekrar dokunun"}
         };
         for (String[] pair : trPairs) {
             TR.put(pair[0], pair[1]);

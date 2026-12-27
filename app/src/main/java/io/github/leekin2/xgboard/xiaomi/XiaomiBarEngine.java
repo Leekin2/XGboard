@@ -214,6 +214,11 @@ public final class XiaomiBarEngine {
             });
         }
         XiaomiEngineConfig.info(xposed, "bar engine: settings unlocked");
+        try {
+            XiaomiSettingsPage.install(xposed, settingsCl, utilsCls);
+        } catch (Throwable t) {
+            XiaomiEngineConfig.error(xposed, "bar engine: settings page shortcuts unavailable", t);
+        }
     }
 
     /**
