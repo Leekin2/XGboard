@@ -11,6 +11,10 @@ public final class Prefs {
     public static final int MAX_GLASS_BLUR = 60;
     public static final String GLASS_THEME = "xgboard_glass_theme";
     public static final String COMPACT_BAR = "xgboard_compact_bar";
+    public static final String COMPACT_BAR_DP = "xgboard_compact_bar_dp";
+    public static final int MIN_COMPACT_BAR_DP = 30;
+    public static final int DEFAULT_COMPACT_BAR_DP = 36;
+    public static final int MAX_COMPACT_BAR_DP = 55;
     /** Remove unresizable bottom gap caused by a bottom display cutout (e.g. rotated foldables). */
     public static final String REMOVE_BOTTOM_CUTOUT = "xgboard_remove_bottom_cutout";
     /** Enhanced HyperOS bar functions (see KashiBridge). */
@@ -104,7 +108,7 @@ public final class Prefs {
         if (key == null) return false;
         DeviceCapabilities c = resolve(caps);
         if (KASHI_BAR.equals(key)) return c.supportsXiaomiBottomBar;
-        if (COMPACT_BAR.equals(key)) return c.supportsCompactBar;
+        if (COMPACT_BAR.equals(key) || COMPACT_BAR_DP.equals(key)) return c.supportsCompactBar;
         if (REMOVE_BOTTOM_CUTOUT.equals(key)) return c.supportsCompactBar;
         if (BAR_GLASS.equals(key)) return c.supportsBarGlass;
         if (CLIPBOARD_LIMIT.equals(key)) return c.supportsXiaomiClipboardPanel;
@@ -152,6 +156,7 @@ public final class Prefs {
         if (key == null) return 0;
         if (GLASS_OPACITY.equals(key)) return 40;
         if (GLASS_BLUR.equals(key)) return 20;
+        if (COMPACT_BAR_DP.equals(key)) return DEFAULT_COMPACT_BAR_DP;
         if (BOTTOM_PADDING.equals(key)) return 0;
         if (CLIPBOARD_LIMIT.equals(key)) return DEFAULT_CLIPBOARD_LIMIT;
         if (CONTOUR_INTENSITY.equals(key)) return DEFAULT_CONTOUR_INTENSITY;
@@ -187,6 +192,7 @@ public final class Prefs {
         if (key == null) return value;
         if (GLASS_OPACITY.equals(key)) return clamp(value, 0, 100);
         if (GLASS_BLUR.equals(key)) return clamp(value, 0, MAX_GLASS_BLUR);
+        if (COMPACT_BAR_DP.equals(key)) return clamp(value, MIN_COMPACT_BAR_DP, MAX_COMPACT_BAR_DP);
         if (BOTTOM_PADDING.equals(key)) return clamp(value, 0, MAX_BOTTOM_PADDING);
         if (CLIPBOARD_LIMIT.equals(key)) return Math.max(0, value);
         if (THEME_REQUEST.equals(key)) return Math.max(0, value);
@@ -225,6 +231,12 @@ public final class Prefs {
         } catch (Throwable ignored) {
             return def;
         }
+    }
+
+    /** True when the slim bottom bar is enabled and shorter than the stock height. */
+    public static boolean isSlimBar(SharedPreferences prefs, DeviceCapabilities caps) {
+        return isEffectiveEnabled(prefs, COMPACT_BAR, caps)
+                && effectiveInt(prefs, COMPACT_BAR_DP) < MAX_COMPACT_BAR_DP;
     }
 
     /**

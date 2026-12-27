@@ -147,7 +147,7 @@ public final class XGboardModule extends XposedModule {
                 try {
                     KashiBridge.installKeyboard(
                             this,
-                            flag(Prefs.COMPACT_BAR, caps),
+                            Prefs.isSlimBar(ensurePrefs(), caps),
                             flag(Prefs.GLASS, caps),
                             flag(Prefs.GLASS_THEME, caps),
                             flag(Prefs.BAR_GLASS, caps));

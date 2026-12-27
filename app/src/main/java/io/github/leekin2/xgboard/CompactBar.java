@@ -46,13 +46,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Slims HyperOS's bottom bar under the keyboard (36dp when compact is enabled), keeps it
- * capsule-free and transparent over {@link XiaomiHyperMaterial}'s single-piece backdrop when bar
- * glass is active, protects the bar against white-toast / vivid-button color sampling glitches,
- * and stabilizes insets/padding across chat apps and landscape mode.
+ * Slims HyperOS's bottom bar under the keyboard to the chosen height (30-55dp, 36dp default),
+ * keeps it capsule-free and transparent over {@link XiaomiHyperMaterial}'s single-piece backdrop
+ * when bar glass is active, protects the bar against white-toast / vivid-button color sampling
+ * glitches, and stabilizes insets/padding across chat apps and landscape mode.
  */
 public final class CompactBar implements View.OnLayoutChangeListener {
-    private static final int TARGET_DP = 36;
     /** Top margin for bottom bar buttons & badges in stock (non-slim) 55dp mode (matches v1.1). */
     private static final int STOCK_ICON_TOP_DP = 6;
     /** A keyboard in its place is taller than this, bottom bar included; the small voice bar is not. */
@@ -277,7 +276,7 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             compactDefault = compact;
             ensurePrefsWatcher();
             SharedPreferences prefs = GlassPrefs.get();
-            boolean compactNow = Prefs.isEffectiveEnabled(prefs, Prefs.COMPACT_BAR, caps);
+            boolean compactNow = Prefs.isSlimBar(prefs, caps);
             boolean barGlassNow = Prefs.isEffectiveEnabled(prefs, Prefs.GLASS, caps)
                     && Prefs.isEffectiveEnabled(prefs, Prefs.BAR_GLASS, caps);
             try {
@@ -1092,6 +1091,13 @@ public final class CompactBar implements View.OnLayoutChangeListener {
 
     private static volatile int lastCompactNotified = -1;
 
+    private static boolean isSlimBarNow(DeviceCapabilities caps) {
+        SharedPreferences prefs = GlassPrefs.get();
+        return caps.supportsCompactBar
+                && prefs.getBoolean(Prefs.COMPACT_BAR, compactDefault)
+                && Prefs.effectiveInt(prefs, Prefs.COMPACT_BAR_DP) < Prefs.MAX_COMPACT_BAR_DP;
+    }
+
     /** Idempotent & layout-safe: defers LayoutParams writes when called during layout traversal. */
     void apply(ViewGroup area) {
         if (area.getChildCount() == 0) return;
@@ -1105,8 +1111,7 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             stock = dimen(res, pkg, "input_bottom_height");
         }
         DeviceCapabilities caps = DeviceCapabilities.of(root.getContext());
-        boolean compactNow = caps.supportsCompactBar
-                && GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
+        boolean compactNow = isSlimBarNow(caps);
         int compactFlag = compactNow ? 1 : 0;
         if (lastCompactNotified != compactFlag) {
             lastCompactNotified = compactFlag;
@@ -1123,8 +1128,12 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                         layoutUpdatePosted = false;
                         if (area.isAttachedToWindow() && area.getChildCount() > 0) {
                             DeviceCapabilities liveCaps = DeviceCapabilities.of(area.getContext());
-                            boolean liveCompact = liveCaps.supportsCompactBar
-                                    && GlassPrefs.get().getBoolean(Prefs.COMPACT_BAR, compactDefault);
+                            boolean liveCompact = isSlimBarNow(liveCaps);
+                            int liveFlag = liveCompact ? 1 : 0;
+                            if (lastCompactNotified != liveFlag) {
+                                lastCompactNotified = liveFlag;
+                                try { XiaomiBarEngine.notifyCompactBar(liveCompact); } catch (Throwable ignored) { }
+                            }
                             applyBarDimensions(area, area.getChildAt(0), res, resolvedPkg,
                                     resolvedStock, density, liveCompact);
                         }
@@ -1289,6 +1298,29 @@ public final class CompactBar implements View.OnLayoutChangeListener {
         return null;
     }
 
+    /** Share of growth from the 36dp slim default back toward the bar's natural height. */
+    static float grownShare(int target, int natural, float density) {
+        int base = Math.round(36 * density);
+        if (natural <= base || target <= base) return 0.0f;
+        if (target >= natural) return 1.0f;
+        return (float) (target - base) / (float) (natural - base);
+    }
+
+    /**
+     * Top margin for the side buttons: centered at or below 36dp, then smoothly interpolated
+     * toward the stock 6dp top margin so extra height goes beneath the icons for the gesture bar.
+     */
+    static int slimIconTop(int target, int button, float grown, float density) {
+        if (grown <= 0.0f) {
+            return Math.max(0, (target - button) / 2);
+        }
+        float t = Math.min(1.0f, grown);
+        int base = Math.round(36 * density);
+        int slimTop = Math.max(0, (base - button) / 2);
+        int stockTop = Math.round(STOCK_ICON_TOP_DP * density);
+        return Math.max(0, Math.round(slimTop + (stockTop - slimTop) * t));
+    }
+
     private static void applyBarDimensions(
             ViewGroup area,
             View root,
@@ -1299,8 +1331,14 @@ public final class CompactBar implements View.OnLayoutChangeListener {
             boolean compactNow) {
         ViewGroup.LayoutParams rootLp = root.getLayoutParams();
         if (rootLp == null) return;
-        int target = Math.round(TARGET_DP * density);
-        if (compactNow && target < stock) {
+        int target = Math.round(Prefs.effectiveInt(GlassPrefs.get(), Prefs.COMPACT_BAR_DP) * density);
+        int natural;
+        if (root.getTag(TAG_ORIG_HEIGHT) instanceof Integer savedOrig) {
+            natural = savedOrig > 0 ? savedOrig : stock;
+        } else {
+            natural = rootLp.height > 0 ? rootLp.height : stock;
+        }
+        if (compactNow && target < natural) {
             boolean changed = false;
             if (root.getTag(TAG_ORIG_HEIGHT) == null) {
                 root.setTag(TAG_ORIG_HEIGHT, rootLp.height);
@@ -1309,8 +1347,10 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                 rootLp.height = target;
                 changed = true;
             }
+            float grown = grownShare(target, natural, density);
             int button = dimen(res, pkg, "input_bottom_button_height");
-            int buttonTop = Math.max(0, (target - (button > 0 ? button : Math.round(30 * density))) / 2);
+            int buttonPx = button > 0 ? button : Math.round(30 * density);
+            int buttonTop = slimIconTop(target, buttonPx, grown, density);
             for (String name : BUTTONS) {
                 View view = find(root, res, pkg, name);
                 if (view != null) {
@@ -1324,10 +1364,10 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                 if (view == null || !(view.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) continue;
                 int original = saveOriginalTop(view);
                 int scaled = name.startsWith("red_point") ? buttonTop - (stockTop - original)
-                        : Math.round(original * (float) target / stock);
+                        : Math.round(original * (float) target / natural);
                 if (name.equals("input_bottom_seek_bar")) {
-                    scaled = 0;
-                    float lift = -LIFT_DP * density;
+                    scaled = Math.round(original * grown);
+                    float lift = -LIFT_DP * density * (1.0f - grown);
                     if (view.getTranslationY() != lift) view.setTranslationY(lift);
                     ViewParent up = view.getParent();
                     for (int depth = 0; up instanceof ViewGroup group && depth < 8; depth++) {
@@ -1341,7 +1381,7 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                 changed |= setTop(view, Math.max(0, scaled));
             }
             if (changed) root.requestLayout();
-        } else if (!compactNow) {
+        } else {
             boolean changed = false;
             if (root.getTag(TAG_ORIG_HEIGHT) instanceof Integer origH) {
                 root.setTag(TAG_ORIG_HEIGHT, null);
@@ -1407,8 +1447,10 @@ public final class CompactBar implements View.OnLayoutChangeListener {
                 if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
                         || Prefs.GLASS_OPACITY.equals(key) || Prefs.GLASS_BLUR.equals(key)
                         || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)
+                        || Prefs.COMPACT_BAR_DP.equals(key)
                         || Prefs.BOTTOM_PADDING.equals(key)) {
                     boolean layoutChanged = key == null || Prefs.COMPACT_BAR.equals(key)
+                            || Prefs.COMPACT_BAR_DP.equals(key)
                             || Prefs.BOTTOM_PADDING.equals(key);
                     refreshBar();
                     if (layoutChanged) {

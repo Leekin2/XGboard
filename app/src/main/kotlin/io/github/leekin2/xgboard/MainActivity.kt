@@ -576,6 +576,7 @@ class MainActivity : ComponentActivity() {
             }
             loaded[id(XG, Prefs.GLASS_OPACITY)] = Prefs.effectiveInt(xg, Prefs.GLASS_OPACITY)
             loaded[id(XG, Prefs.GLASS_BLUR)] = Prefs.effectiveInt(xg, Prefs.GLASS_BLUR)
+            loaded[id(XG, Prefs.COMPACT_BAR_DP)] = Prefs.effectiveInt(xg, Prefs.COMPACT_BAR_DP)
             loaded[id(XG, Prefs.BOTTOM_PADDING)] = Prefs.effectiveInt(xg, Prefs.BOTTOM_PADDING)
             loaded[id(XG, Prefs.CLIPBOARD_LIMIT)] = Prefs.effectiveInt(xg, Prefs.CLIPBOARD_LIMIT)
             loaded[id(XG, Prefs.THEME_REQUEST)] = Prefs.effectiveInt(xg, Prefs.THEME_REQUEST)
@@ -741,6 +742,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun opacity() = values[id(XG, Prefs.GLASS_OPACITY)] as? Int ?: 40
     private fun blurRadius() = values[id(XG, Prefs.GLASS_BLUR)] as? Int ?: 20
+    private fun compactBarHeight() = values[id(XG, Prefs.COMPACT_BAR_DP)] as? Int ?: Prefs.DEFAULT_COMPACT_BAR_DP
     private fun bottomPadding() = values[id(XG, Prefs.BOTTOM_PADDING)] as? Int ?: 0
     private fun clipboardLimit() = values[id(XG, Prefs.CLIPBOARD_LIMIT)] as? Int ?: Prefs.DEFAULT_CLIPBOARD_LIMIT
     private fun contourIntensity() = values[id(XG, Prefs.CONTOUR_INTENSITY)] as? Int ?: Prefs.DEFAULT_CONTOUR_INTENSITY
@@ -1387,6 +1389,11 @@ class MainActivity : ComponentActivity() {
                                             XExpandableToggle(T_KASHI_BAR) {
                                                 XToggle(T_COMPACT_BAR.icon, s(T_COMPACT_BAR.title), summaryFor(T_COMPACT_BAR),
                                                     bool(T_COMPACT_BAR), connected && isSupported(T_COMPACT_BAR)) { set(T_COMPACT_BAR, it) }
+                                                XSlider(Icons.Rounded.Height, s(R.string.compact_height_title), " dp",
+                                                    compactBarHeight(), Prefs.MIN_COMPACT_BAR_DP..Prefs.MAX_COMPACT_BAR_DP,
+                                                    connected && isSupported(T_COMPACT_BAR) && bool(T_COMPACT_BAR)) { v, onFail ->
+                                                    setInt(Prefs.COMPACT_BAR_DP, v, false, onFail)
+                                                }
                                                 XSlider(Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
                                                     bottomPadding(), 0..Prefs.MAX_BOTTOM_PADDING, connected) { v, onFail ->
                                                     setInt(Prefs.BOTTOM_PADDING, v, false, onFail)
@@ -2193,9 +2200,14 @@ class MainActivity : ComponentActivity() {
                                     var bIdx = 0
                                     if (barSupported) {
                                         MExpandableToggle(bIdx++, barCount, T_KASHI_BAR) {
-                                            MToggle(0, 2, T_COMPACT_BAR.icon, s(T_COMPACT_BAR.title), summaryFor(T_COMPACT_BAR),
+                                            MToggle(0, 3, T_COMPACT_BAR.icon, s(T_COMPACT_BAR.title), summaryFor(T_COMPACT_BAR),
                                                 bool(T_COMPACT_BAR), connected && isSupported(T_COMPACT_BAR)) { set(T_COMPACT_BAR, it) }
-                                            MSlider(1, 2, Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
+                                            MSlider(1, 3, Icons.Rounded.Height, s(R.string.compact_height_title), " dp",
+                                                compactBarHeight(), Prefs.MIN_COMPACT_BAR_DP..Prefs.MAX_COMPACT_BAR_DP,
+                                                connected && isSupported(T_COMPACT_BAR) && bool(T_COMPACT_BAR)) { v, onFail ->
+                                                setInt(Prefs.COMPACT_BAR_DP, v, false, onFail)
+                                            }
+                                            MSlider(2, 3, Icons.Rounded.VerticalAlignTop, s(R.string.padding_title), " dp",
                                                 bottomPadding(), 0..Prefs.MAX_BOTTOM_PADDING, connected) { v, onFail ->
                                                 setInt(Prefs.BOTTOM_PADDING, v, false, onFail)
                                             }

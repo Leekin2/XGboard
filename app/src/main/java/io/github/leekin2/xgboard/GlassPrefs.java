@@ -22,6 +22,7 @@ public final class GlassPrefs implements SharedPreferences {
         DEFAULTS.put(Prefs.BAR_GLASS, true);
         DEFAULTS.put(Prefs.GLASS_THEME, true);
         DEFAULTS.put(Prefs.COMPACT_BAR, true);
+        DEFAULTS.put(Prefs.COMPACT_BAR_DP, Prefs.DEFAULT_COMPACT_BAR_DP);
         DEFAULTS.put(Prefs.GLASS_OPACITY, 40);
         DEFAULTS.put(Prefs.GLASS_BLUR, "20");
         DEFAULTS.put(Prefs.BOTTOM_PADDING, 0);

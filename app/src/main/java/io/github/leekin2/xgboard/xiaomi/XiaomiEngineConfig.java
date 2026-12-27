@@ -58,7 +58,8 @@ public final class XiaomiEngineConfig {
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS_LISTENER =
             (sp, key) -> {
                 if (key == null || Prefs.GLASS.equals(key) || Prefs.BAR_GLASS.equals(key)
-                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)) {
+                        || Prefs.GLASS_THEME.equals(key) || Prefs.COMPACT_BAR.equals(key)
+                        || Prefs.COMPACT_BAR_DP.equals(key)) {
                     syncFromGlassPrefs();
                 }
             };
@@ -113,7 +114,7 @@ public final class XiaomiEngineConfig {
         try {
             SharedPreferences p = GlassPrefs.get();
             DeviceCapabilities caps = DeviceCapabilities.of(null);
-            boolean compactNow = Prefs.isEffectiveEnabled(p, Prefs.COMPACT_BAR, caps);
+            boolean compactNow = Prefs.isSlimBar(p, caps);
             boolean glassNow = Prefs.isEffectiveEnabled(p, Prefs.GLASS, caps);
             boolean themeNow = Prefs.isEffectiveEnabled(p, Prefs.GLASS_THEME, caps);
             boolean barGlassNow = glassNow && Prefs.isEffectiveEnabled(p, Prefs.BAR_GLASS, caps);
