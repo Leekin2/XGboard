@@ -26,6 +26,7 @@
     <string name="soft_message">The interface will close and reopen (10–15 s). Open apps will be closed.</string>
     <string name="soft_confirm">Restart</string>
     <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
     <string name="theme">Theme</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
@@ -211,7 +212,13 @@
     <string name="link_telegram">Telegram group</string>
     <string name="link_telegram_summary">Updates, support and feedback</string>
     <string name="link_github_summary">Official releases and source code</string>
-    <string name="link_coffee">If you\'d like to buy me a coffee</string>
+    <string name="g_donate">Donations</string>
+    <string name="g_donate_summary">Entirely up to you</string>
+    <string name="link_coffee_card">Buy me a coffee by card</string>
+    <string name="link_coffee_card_summary">Entirely up to you. Opens my Buy Me a Coffee page.</string>
+    <string name="link_sponsors">Sponsor me on GitHub</string>
+    <string name="link_sponsors_summary">For GitHub users. Opens my GitHub Sponsors page.</string>
+    <string name="link_coffee">Buy me a coffee with USDT</string>
     <string name="link_coffee_summary">Entirely up to you. My address is here, tap to copy it.</string>
     <string name="link_coffee_warning">Send only USDT on the Ethereum (ERC20) network. Other networks or coins may be lost.</string>
     <string name="link_coffee_copied">Address copied.</string>

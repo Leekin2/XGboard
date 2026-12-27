@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -24,6 +25,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,6 +64,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.*
@@ -119,6 +123,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -186,6 +191,7 @@ import androidx.compose.material3.Switch as MSwitch
 import androidx.compose.material3.Text as MText
 import androidx.compose.material3.TextButton as MTextButton
 import top.yukonga.miuix.kmp.basic.Icon as XIcon
+import top.yukonga.miuix.kmp.basic.IconButton as XIconButton
 import top.yukonga.miuix.kmp.basic.Text as XText
 import top.yukonga.miuix.kmp.basic.TextField as XTextField
 
@@ -436,8 +442,18 @@ class MainActivity : ComponentActivity() {
         stopObserving = ModuleService.observe { value -> onServiceChanged(value) }
         setContent {
             var tab by rememberSaveable { mutableIntStateOf(0) }
+            var donateOpen by rememberSaveable { mutableStateOf(false) }
             Theme(look) {
-                if (look.hyper) MiuixScreen(tab) { tab = it } else MaterialScreen(tab) { tab = it }
+                Box(Modifier.fillMaxSize()) {
+                    Box(if (donateOpen) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+                        if (look.hyper) MiuixScreen(tab, { tab = it }) { donateOpen = true }
+                        else MaterialScreen(tab, { tab = it }) { donateOpen = true }
+                    }
+                    SubPage(donateOpen, { donateOpen = false }) {
+                        if (look.hyper) XSubPage(s(R.string.g_donate), { donateOpen = false }) { XDonate() }
+                        else MSubPage(s(R.string.g_donate), { donateOpen = false }) { MDonate() }
+                    }
+                }
             }
         }
     }
@@ -1275,10 +1291,26 @@ class MainActivity : ComponentActivity() {
         else -> Icons.Rounded.BrightnessAuto to s(R.string.theme_system)
     }
 
+    /** Overlay sub-page that slides over the tabs without unmounting them. */
+    @Composable
+    private fun SubPage(open: Boolean, onBack: () -> Unit, content: @Composable () -> Unit) {
+        BackHandler(enabled = open, onBack = onBack)
+        val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+        AnimatedVisibility(
+            visible = open,
+            enter = slideInHorizontally { sign * it },
+            exit = slideOutHorizontally { sign * it },
+        ) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                content()
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ HyperOS style (miuix)
 
     @Composable
-    private fun MiuixScreen(tab: Int, onTab: (Int) -> Unit) {
+    private fun MiuixScreen(tab: Int, onTab: (Int) -> Unit, onDonate: () -> Unit) {
         val bar = MiuixScrollBehavior()
         LaunchedEffect(tab) {
             bar.state.heightOffset = 0f
@@ -1486,6 +1518,7 @@ class MainActivity : ComponentActivity() {
                                             summary = s(R.string.soft_summary),
                                             startAction = { XRowIcon(Icons.Rounded.PowerSettingsNew) }, onClick = { confirmReboot = true })
                                     }
+                                    XDonateCard(onDonate)
                                     XCommunity()
                                 } else {
                                     Spacer(Modifier.height(6.dp))
@@ -1530,6 +1563,55 @@ class MainActivity : ComponentActivity() {
             }
         }
         XTranslateKeyDialog()
+    }
+
+    @Composable
+    private fun XSubPage(pageTitle: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+        val bar = MiuixScrollBehavior()
+        val blur = look.blur
+        val backdrop = rememberLayerBackdrop()
+        val surface = MiuixTheme.colorScheme.surface
+        val dir = LocalLayoutDirection.current
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = pageTitle,
+                    subtitle = title,
+                    navigationIcon = {
+                        XIconButton(onClick = onBack) {
+                            XIcon(Icons.AutoMirrored.Rounded.ArrowBack, s(R.string.back),
+                                tint = MiuixTheme.colorScheme.onSurface)
+                        }
+                    },
+                    modifier = if (blur) Modifier.textureBlur(backdrop, RectangleShape, 25f,
+                        colors = BlurColors(blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.8f))))) else Modifier,
+                    color = if (blur) Color.Transparent else surface,
+                    scrollBehavior = bar)
+            }
+        ) { padding ->
+            LazyColumn(
+                Modifier.fillMaxSize()
+                    .then(if (blur) Modifier.layerBackdrop(backdrop).background(surface) else Modifier)
+                    .overScrollVertical().nestedScroll(bar.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = padding.calculateStartPadding(dir),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(dir),
+                    bottom = padding.calculateBottomPadding() + 16.dp
+                ),
+                overscrollEffect = null
+            ) {
+                item {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        Column(Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
+                            Spacer(Modifier.height(6.dp))
+                            content()
+                            Spacer(Modifier.height(24.dp))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Composable
@@ -1691,9 +1773,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun XGroup(title: String, content: @Composable () -> Unit) {
-        SmallTitle(title, Modifier.padding(top = 6.dp))
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) { content() }
+    private fun XGroup(title: String?, content: @Composable () -> Unit) {
+        if (title != null) SmallTitle(title, Modifier.padding(top = 6.dp))
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = if (title == null) 6.dp else 0.dp, bottom = 6.dp)) { content() }
     }
 
     @Composable
@@ -1702,7 +1784,6 @@ class MainActivity : ComponentActivity() {
         val textStyles = MiuixTheme.textStyles
         val dark = colors.surface.luminance() < 0.5f
         val githubTileColor = if (dark) Color(0xFF5E6A78) else Color(0xFF2B3137)
-        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
         val urlColor = colors.onSurfaceVariantSummary.copy(alpha = colors.onSurfaceVariantSummary.alpha * 0.85f)
 
         XGroup(s(R.string.g_community)) {
@@ -1729,6 +1810,58 @@ class MainActivity : ComponentActivity() {
             ) {
                 XText(
                     text = CommunityLinks.displayUrl(CommunityLinks.GITHUB_URL),
+                    fontSize = textStyles.footnote1.fontSize,
+                    color = urlColor,
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun XDonateCard(onDonate: () -> Unit) {
+        XGroup(null) {
+            XLinkRow(
+                icon = Icons.Rounded.Favorite,
+                tileColor = Color(0xFFBF3989),
+                title = s(R.string.g_donate),
+                summary = s(R.string.g_donate_summary),
+                onClick = onDonate,
+            )
+        }
+    }
+
+    @Composable
+    private fun XDonate() {
+        val colors = MiuixTheme.colorScheme
+        val textStyles = MiuixTheme.textStyles
+        val dark = colors.surface.luminance() < 0.5f
+        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
+        val urlColor = colors.onSurfaceVariantSummary.copy(alpha = colors.onSurfaceVariantSummary.alpha * 0.85f)
+
+        XGroup(null) {
+            XLinkRow(
+                icon = Icons.Rounded.CreditCard,
+                tileColor = Color(0xFFB26A00),
+                title = s(R.string.link_coffee_card),
+                summary = s(R.string.link_coffee_card_summary),
+                onClick = { openUrl(CommunityLinks.COFFEE_URL) },
+            ) {
+                XText(
+                    text = CommunityLinks.displayUrl(CommunityLinks.COFFEE_URL),
+                    fontSize = textStyles.footnote1.fontSize,
+                    color = urlColor,
+                )
+            }
+            HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
+            XLinkRow(
+                icon = Icons.Rounded.Favorite,
+                tileColor = Color(0xFFBF3989),
+                title = s(R.string.link_sponsors),
+                summary = s(R.string.link_sponsors_summary),
+                onClick = { openUrl(CommunityLinks.SPONSORS_URL) },
+            ) {
+                XText(
+                    text = CommunityLinks.displayUrl(CommunityLinks.SPONSORS_URL),
                     fontSize = textStyles.footnote1.fontSize,
                     color = urlColor,
                 )
@@ -1768,7 +1901,7 @@ class MainActivity : ComponentActivity() {
         summary: String,
         onClick: () -> Unit,
         isCopyAction: Boolean = false,
-        extra: @Composable ColumnScope.() -> Unit,
+        extra: @Composable ColumnScope.() -> Unit = {},
     ) {
         val colors = MiuixTheme.colorScheme
         val textStyles = MiuixTheme.textStyles
@@ -2084,7 +2217,7 @@ class MainActivity : ComponentActivity() {
     // ------------------------------------------------------------------ Material 3 Expressive style
 
     @Composable
-    private fun MaterialScreen(tab: Int, onTab: (Int) -> Unit) {
+    private fun MaterialScreen(tab: Int, onTab: (Int) -> Unit, onDonate: () -> Unit) {
         val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
         LaunchedEffect(tab) {
             bar.state.heightOffset = 0f
@@ -2300,6 +2433,7 @@ class MainActivity : ComponentActivity() {
                                     MRow(2, 3, Icons.Rounded.PowerSettingsNew, s(R.string.soft_title),
                                         s(R.string.soft_summary)) { confirmReboot = true }
                                 }
+                                MDonateCard(onDonate)
                                 MCommunity()
                             } else {
                                 MGroup(s(R.string.g_look)) {
@@ -2331,6 +2465,48 @@ class MainActivity : ComponentActivity() {
             confirmButton = { MTextButton(onClick = { confirmReboot = false; softReboot() }) { MText(s(R.string.soft_confirm)) } },
             dismissButton = { MTextButton(onClick = { confirmReboot = false }) { MText(s(R.string.cancel)) } })
         MTranslateKeyDialog()
+    }
+
+    @Composable
+    private fun MSubPage(pageTitle: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+        val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+        val background = MaterialTheme.colorScheme.surfaceContainer
+        val dir = LocalLayoutDirection.current
+        MScaffold(
+            modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
+            containerColor = background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                LargeFlexibleTopAppBar(
+                    title = { MText(pageTitle) },
+                    subtitle = { MText(title) },
+                    navigationIcon = {
+                        MIconButton(onClick = onBack) {
+                            MIcon(Icons.AutoMirrored.Rounded.ArrowBack, s(R.string.back))
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
+                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    scrollBehavior = bar)
+            }
+        ) { padding ->
+            Box(
+                Modifier.fillMaxSize()
+                    .padding(
+                        start = padding.calculateStartPadding(dir),
+                        top = padding.calculateTopPadding(),
+                        end = padding.calculateEndPadding(dir)
+                    )
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Spacer(Modifier.height(12.dp))
+                    content()
+                    Spacer(Modifier.height(24.dp + padding.calculateBottomPadding()))
+                }
+            }
+        }
     }
 
     @Composable
@@ -2499,10 +2675,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun MGroup(title: String, content: @Composable () -> Unit) {
+    private fun MGroup(title: String?, content: @Composable () -> Unit) {
         Column(Modifier.padding(top = 24.dp)) {
-            MText(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
+            if (title != null) {
+                MText(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
         }
     }
@@ -2512,13 +2690,12 @@ class MainActivity : ComponentActivity() {
         val scheme = MaterialTheme.colorScheme
         val dark = scheme.surface.luminance() < 0.5f
         val githubTileColor = if (dark) Color(0xFF5E6A78) else Color(0xFF2B3137)
-        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
         val urlColor = scheme.onSurfaceVariant.copy(alpha = scheme.onSurfaceVariant.alpha * 0.85f)
         val bodySmall = MaterialTheme.typography.bodySmall
 
         MGroup(s(R.string.g_community)) {
             MItem(
-                0, 3, Icons.Rounded.Forum, s(R.string.link_telegram), true,
+                0, 2, Icons.Rounded.Forum, s(R.string.link_telegram), true,
                 { openUrl(CommunityLinks.TELEGRAM_URL) },
                 tile = Color(0xFF229ED9),
                 trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
@@ -2534,7 +2711,7 @@ class MainActivity : ComponentActivity() {
                 },
             )
             MItem(
-                1, 3, Icons.Rounded.Code, "GitHub", true,
+                1, 2, Icons.Rounded.Code, "GitHub", true,
                 { openUrl(CommunityLinks.GITHUB_URL) },
                 tile = githubTileColor,
                 trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
@@ -2543,6 +2720,63 @@ class MainActivity : ComponentActivity() {
                         MText(s(R.string.link_github_summary))
                         MText(
                             CommunityLinks.displayUrl(CommunityLinks.GITHUB_URL),
+                            style = bodySmall,
+                            color = urlColor,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    @Composable
+    private fun MDonateCard(onDonate: () -> Unit) {
+        MGroup(null) {
+            MItem(
+                0, 1, Icons.Rounded.Favorite, s(R.string.g_donate), true,
+                onDonate,
+                tile = Color(0xFFBF3989),
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = { MText(s(R.string.g_donate_summary)) },
+            )
+        }
+    }
+
+    @Composable
+    private fun MDonate() {
+        val scheme = MaterialTheme.colorScheme
+        val dark = scheme.surface.luminance() < 0.5f
+        val warningColor = if (dark) Color(0xFFFFB85C) else Color(0xFF8C4400)
+        val urlColor = scheme.onSurfaceVariant.copy(alpha = scheme.onSurfaceVariant.alpha * 0.85f)
+        val bodySmall = MaterialTheme.typography.bodySmall
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            MItem(
+                0, 3, Icons.Rounded.CreditCard, s(R.string.link_coffee_card), true,
+                { openUrl(CommunityLinks.COFFEE_URL) },
+                tile = Color(0xFFB26A00),
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = {
+                    Column {
+                        MText(s(R.string.link_coffee_card_summary))
+                        MText(
+                            CommunityLinks.displayUrl(CommunityLinks.COFFEE_URL),
+                            style = bodySmall,
+                            color = urlColor,
+                        )
+                    }
+                },
+            )
+            MItem(
+                1, 3, Icons.Rounded.Favorite, s(R.string.link_sponsors), true,
+                { openUrl(CommunityLinks.SPONSORS_URL) },
+                tile = Color(0xFFBF3989),
+                trailing = { MIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                supporting = {
+                    Column {
+                        MText(s(R.string.link_sponsors_summary))
+                        MText(
+                            CommunityLinks.displayUrl(CommunityLinks.SPONSORS_URL),
                             style = bodySmall,
                             color = urlColor,
                         )

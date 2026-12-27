@@ -26,6 +26,7 @@
     <string name="soft_message">界面将关闭并重新打开（10–15 秒），已打开的应用会被关闭。</string>
     <string name="soft_confirm">重启</string>
     <string name="cancel">取消</string>
+    <string name="back">返回</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
@@ -211,7 +212,13 @@
     <string name="link_telegram">Telegram 交流群</string>
     <string name="link_telegram_summary">获取更新、支持与反馈</string>
     <string name="link_github_summary">官方发布与源代码</string>
-    <string name="link_coffee">如果想请我喝杯咖啡</string>
+    <string name="g_donate">捐赠</string>
+    <string name="g_donate_summary">完全自愿</string>
+    <string name="link_coffee_card">刷卡请我喝杯咖啡</string>
+    <string name="link_coffee_card_summary">完全自愿。将打开我的 Buy Me a Coffee 页面。</string>
+    <string name="link_sponsors">在 GitHub 上赞助我</string>
+    <string name="link_sponsors_summary">适合 GitHub 用户。将打开我的 GitHub Sponsors 页面。</string>
+    <string name="link_coffee">用 USDT 请我喝杯咖啡</string>
     <string name="link_coffee_summary">完全自愿。我的地址在这里，点击即可复制。</string>
     <string name="link_coffee_warning">请仅通过以太坊 (ERC20) 网络发送 USDT，其他网络或币种可能会丢失。</string>
     <string name="link_coffee_copied">地址已复制。</string>

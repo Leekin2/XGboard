@@ -26,6 +26,7 @@
     <string name="soft_message">Arayüz kapanıp açılacak (10–15 sn). Açık uygulamalar kapanır.</string>
     <string name="soft_confirm">Yeniden başlat</string>
     <string name="cancel">Vazgeç</string>
+    <string name="back">Geri</string>
     <string name="theme">Tema</string>
     <string name="theme_system">Sistem</string>
     <string name="theme_light">Açık</string>
@@ -211,7 +212,13 @@
     <string name="link_telegram">Telegram grubu</string>
     <string name="link_telegram_summary">Güncellemeler, destek ve geri bildirim</string>
     <string name="link_github_summary">Resmî sürümler ve kaynak kodu</string>
-    <string name="link_coffee">Bana bir kahve ısmarlamak istersen</string>
+    <string name="g_donate">Bağış hesapları</string>
+    <string name="g_donate_summary">Tamamen isteğe bağlı</string>
+    <string name="link_coffee_card">Kartla kahve ısmarla</string>
+    <string name="link_coffee_card_summary">Tamamen isteğe bağlı. Buy Me a Coffee sayfam açılır.</string>
+    <string name="link_sponsors">GitHub\'dan destek ol</string>
+    <string name="link_sponsors_summary">GitHub hesabı olanlar için. GitHub Sponsors sayfam açılır.</string>
+    <string name="link_coffee">USDT ile kahve ısmarla</string>
     <string name="link_coffee_summary">Tamamen isteğe bağlı. Adresim burada, kopyalamak için dokun.</string>
     <string name="link_coffee_warning">Yalnızca Ethereum (ERC20) ağında USDT gönder. Başka ağ veya coin kaybolabilir.</string>
     <string name="link_coffee_copied">Adres kopyalandı.</string>

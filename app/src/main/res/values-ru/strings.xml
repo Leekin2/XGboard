@@ -26,6 +26,7 @@
     <string name="soft_message">Интерфейс закроется и снова откроется (10–15 с). Открытые приложения будут закрыты.</string>
     <string name="soft_confirm">Перезапустить</string>
     <string name="cancel">Отмена</string>
+    <string name="back">Назад</string>
     <string name="theme">Тема</string>
     <string name="theme_system">Системная</string>
     <string name="theme_light">Светлая</string>
@@ -211,7 +212,13 @@
     <string name="link_telegram">Группа в Telegram</string>
     <string name="link_telegram_summary">Обновления, поддержка и отзывы</string>
     <string name="link_github_summary">Официальные релизы и исходный код</string>
-    <string name="link_coffee">Если хотите угостить меня кофе</string>
+    <string name="g_donate">Пожертвования</string>
+    <string name="g_donate_summary">Только по желанию</string>
+    <string name="link_coffee_card">Угостить меня кофе с карты</string>
+    <string name="link_coffee_card_summary">Только по желанию. Откроется моя страница Buy Me a Coffee.</string>
+    <string name="link_sponsors">Поддержать меня на GitHub</string>
+    <string name="link_sponsors_summary">Для пользователей GitHub. Откроется моя страница GitHub Sponsors.</string>
+    <string name="link_coffee">Угостить меня кофе через USDT</string>
     <string name="link_coffee_summary">Только по желанию. Мой адрес здесь, нажмите, чтобы скопировать.</string>
     <string name="link_coffee_warning">Отправляйте только USDT в сети Ethereum (ERC20). Средства в других сетях или монетах могут быть потеряны.</string>
     <string name="link_coffee_copied">Адрес скопирован.</string>
