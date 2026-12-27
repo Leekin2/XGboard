@@ -45,7 +45,9 @@ import io.github.leekin2.xgboard.DeviceCapabilities;
 import io.github.leekin2.xgboard.GlassPrefs;
 import io.github.leekin2.xgboard.Prefs;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Set;
@@ -84,6 +86,8 @@ public final class XiaomiHyperMaterial {
     private static final WeakHashMap<Window, Session> SESSIONS = new WeakHashMap<>();
     private static final WeakHashMap<Drawable, Integer> SAVED_SURFACE_ALPHAS = new WeakHashMap<>();
     private static final WeakHashMap<Drawable, Integer> SAVED_SURFACE_COLORS = new WeakHashMap<>();
+    /** Wrapper class to its colour list field, or to FALSE when it has none. */
+    private static final ConcurrentHashMap<Class<?>, Object> FLAT_COLOR_FIELDS = new ConcurrentHashMap<>();
     private static final WeakHashMap<View, Drawable> SAVED_WRAPPER_BGS = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> SAVED_WILL_NOT_DRAW = new WeakHashMap<>();
     private static final WeakHashMap<Resources, ConcurrentHashMap<Integer, Boolean>> BOTTOM_BAR_ID_CACHE =
@@ -1061,8 +1065,12 @@ public final class XiaomiHyperMaterial {
 
         // Ensure translucent IME window format, clear legacy FLAG_BLUR_BEHIND, and clear opaque surfaces.
         try {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             WindowManager.LayoutParams attrs = window.getAttributes();
+            // Window.clearFlags() always lays the window out again, even when nothing changes, and that
+            // layout calls this method again: without the check the keyboard never comes to rest.
+            if (attrs != null && (attrs.flags & WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            }
             if (attrs != null && attrs.format == PixelFormat.OPAQUE) {
                 window.setFormat(PixelFormat.TRANSLUCENT);
             }
@@ -1653,6 +1661,12 @@ public final class XiaomiHyperMaterial {
 
     private static Integer extractSolidColor(Drawable d) {
         if (d == null) return null;
+        if (d instanceof DrawableWrapper dw) {
+            ColorStateList flat = flatColorsOf(dw);
+            if (flat == null) return null;
+            int c = flat.getColorForState(dw.getState(), flat.getDefaultColor());
+            return Color.alpha(c) > 0 ? (c | 0xFF000000) : null;
+        }
         if (d instanceof ColorDrawable cd) {
             int c = cd.getColor();
             return Color.alpha(c) > 0 ? (c | 0xFF000000) : null;
@@ -1673,6 +1687,41 @@ public final class XiaomiHyperMaterial {
             }
         }
         return null;
+    }
+
+    /**
+     * Gboard paints many panel shapes in one flat colour with a wrapper of its own. The colour of the
+     * shape inside is only a placeholder, dark even in the light theme, so the wrapper's colour list
+     * is the one that counts. Returns null for every other wrapper.
+     */
+    private static ColorStateList flatColorsOf(DrawableWrapper dw) {
+        Class<?> cls = dw.getClass();
+        if (cls.getName().startsWith("android.")) return null;
+        Object known = FLAT_COLOR_FIELDS.get(cls);
+        if (known == null) {
+            Field only = null;
+            int count = 0;
+            for (Field f : cls.getDeclaredFields()) {
+                if (f.getType() == ColorStateList.class && !Modifier.isStatic(f.getModifiers())) {
+                    only = f;
+                    count++;
+                }
+            }
+            known = Boolean.FALSE;
+            if (count == 1) {
+                try {
+                    only.setAccessible(true);
+                    known = only;
+                } catch (Throwable ignored) { }
+            }
+            FLAT_COLOR_FIELDS.put(cls, known);
+        }
+        if (!(known instanceof Field f)) return null;
+        try {
+            return (ColorStateList) f.get(dw);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static int readSystemUiModeNight() {
@@ -2009,6 +2058,7 @@ public final class XiaomiHyperMaterial {
     private static Drawable unwrapSurfaceDrawable(Drawable d) {
         for (int i = 0; i < 16 && d != null; i++) {
             if (d instanceof DrawableWrapper dw) {
+                if (flatColorsOf(dw) != null) return dw;
                 d = dw.getDrawable();
             } else if (d instanceof RippleDrawable rd) {
                 Drawable inner = rd.findDrawableByLayerId(android.R.id.background);

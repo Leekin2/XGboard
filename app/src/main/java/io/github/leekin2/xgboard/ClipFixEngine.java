@@ -1,10 +1,16 @@
 package io.github.leekin2.xgboard;
 
 import android.content.SharedPreferences;
+import android.os.Looper;
+import android.os.Process;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 import java.lang.reflect.Executable;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs HyperClipFix's hook engine (com.clipboardfix.XposedInit, jiangshangwan/ClipboardFix,
@@ -15,6 +21,13 @@ import java.lang.reflect.Executable;
 final class ClipFixEngine {
     static final String GROUP = "clipboardfix_settings";
     private static final String ENTRY = "com.clipboardfix.XposedInit";
+    /** One short-lived thread, so the lines keep their order. */
+    private static final Executor LOG_LINES = new ThreadPoolExecutor(
+            0, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+                Thread thread = new Thread(task, "xgboard-log");
+                thread.setDaemon(true);
+                return thread;
+            });
     private final XposedModule part;
 
     private ClipFixEngine(XposedModule part) { this.part = part; }
@@ -247,7 +260,21 @@ final class ClipFixEngine {
         @Override public boolean deoptimize(Executable executable) { return host.deoptimize(executable); }
         @Override public Invoker<?, java.lang.reflect.Method> getInvoker(java.lang.reflect.Method method) { return host.getInvoker(method); }
         @Override public <T> CtorInvoker<T> getInvoker(java.lang.reflect.Constructor<T> constructor) { return host.getInvoker(constructor); }
-        @Override public void log(int priority, String tag, String msg) { host.log(priority, tag, msg); }
+        /**
+         * The framework may pass every line on to its own service and wait for the answer. The engine
+         * writes several of them each time the clipboard opens, and the keyboard must not stand still
+         * for that.
+         */
+        @Override public void log(int priority, String tag, String msg) {
+            Looper main = Looper.getMainLooper();
+            if (main == null || !main.isCurrentThread() || Process.myUid() == Process.SYSTEM_UID) {
+                host.log(priority, tag, msg);
+                return;
+            }
+            LOG_LINES.execute(() -> {
+                try { host.log(priority, tag, msg); } catch (Throwable ignored) { }
+            });
+        }
         @Override public void log(int priority, String tag, String msg, Throwable tr) { host.log(priority, tag, msg, tr); }
         @Override public android.content.pm.ApplicationInfo getModuleApplicationInfo() { return host.getModuleApplicationInfo(); }
         @Override public String[] listRemoteFiles() { return host.listRemoteFiles(); }
