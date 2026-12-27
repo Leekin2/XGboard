@@ -4,6 +4,9 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 
 **[Download v1.5 APK](https://github.com/Leekin2/XGboard/releases/tag/v1.5)**
 
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Leekin2)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/leekin)
+
 ---
 
 ## Features (English)
@@ -99,6 +102,16 @@ LSPosed module for Gboard on Xiaomi HyperOS.
 - **İki görünüm:** HyperOS veya Material.
 - **Beş dil:** Türkçe, İngilizce, Rusça, İspanyolca, Çince.
 - **Güncellemeler ve topluluk:** Telegram grubu ve bu sayfanın bağlantısı.
+
+---
+
+## Support / Destek
+
+XGboard is free. If it helps you, you can support me. It is entirely optional.
+
+XGboard ücretsizdir. İşinize yaradıysa bana destek olabilirsiniz, tamamen isteğe bağlıdır.
+
+<a href="https://github.com/sponsors/Leekin2"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" height="36"></a> <a href="https://buymeacoffee.com/leekin"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="36"></a>
 
 ---
 
