@@ -1,3 +1,19 @@
+# XGboard 1.5.2
+
+Gboard'un yapay zekâ yazma araçları ve panelleri için küçük bir hata düzeltme sürümü.
+
+## Düzeltmeler
+- **Boş kutuda yapay zekâ yazma:** Gboard burada yalnızca "Öneriler yüklenemedi" diyen yeni bir Google ekranı açabiliyordu. XGboard artık bu ekranı kapalı tutuyor. Önce metni yaz, sonra kaleme bas.
+- **Yazma araçları simgeleri:** Paneldeki menü, *Düzenle* ve *Yeniden dene* düğmelerinde kalem çıkıyordu. Artık kendi simgeleri kalıyor.
+- **Harfsiz paneller:** Araç kutusu ve benzeri paneller artık klavyenin kendi açık veya koyu görünümüne uyuyor; telefon ters moddayken solmamaları gerekiyor.
+
+## Test durumu
+- Emülatörde Gboard 18.8.4 ile denendi: klavye, araç kutusu, pano ve emoji denenen açık ve koyu birleşimlerde düzgün görünüyor, çökme yok.
+- Telefonda henüz doğrulanmadı: yukarıdaki üç düzeltme. Geri bildirim bekliyoruz.
+- Bir sorun görürsen ekran görüntüsü, telefon modeli, Gboard teması, HyperOS ve Gboard sürümüyle birlikte bildir.
+
+---
+
 # XGboard 1.5.1
 
 1.5 üzerine küçük bir güncelleme: uygulamadaki bağış seçenekleri kendi sayfasına taşındı ve ufak bir görüntü hatası düzeltildi. Klavye tarafı 1.5 ile aynı.

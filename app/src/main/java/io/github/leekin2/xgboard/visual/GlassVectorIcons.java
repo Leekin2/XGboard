@@ -464,6 +464,9 @@ public final class GlassVectorIcons {
                         || lt.contains(".for-mic") || lt.contains(".for-voice")) {
                     return false;
                 }
+                if (isWritingToolsPanelTag(lt)) {
+                    return false;
+                }
                 if (hasWritingToolsResToken(lt)) {
                     return true;
                 }
@@ -571,6 +574,14 @@ public final class GlassVectorIcons {
             cur = cur.getParent() instanceof View p ? p : null;
         }
         return false;
+    }
+
+    /** Buttons inside the writing tools panel (menu, edit, retry, back) keep Gboard's own icons. */
+    private static boolean isWritingToolsPanelTag(String lower) {
+        return lower.contains("jarvis-prompt")
+                || lower.contains("jarvis-instruction")
+                || lower.contains("jarvis-keyboard")
+                || lower.contains("writing-tools-show-more");
     }
 
     private static boolean hasWritingToolsResToken(String lower) {

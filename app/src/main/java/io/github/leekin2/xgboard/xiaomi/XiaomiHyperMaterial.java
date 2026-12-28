@@ -1519,6 +1519,7 @@ public final class XiaomiHyperMaterial {
             // Live day/night mode transition: invalidate stale polarity & pre-zeroed surface cache
             // so already-transparent or reused surfaces immediately follow the new theme.
             s.detectedDark = null;
+            s.keyTextDark = null;
             sLastDetectedDark = null;
             synchronized (SAVED_SURFACE_COLORS) {
                 SAVED_SURFACE_COLORS.clear();
@@ -1532,6 +1533,7 @@ public final class XiaomiHyperMaterial {
             // letters across live uimode switches, fixed custom themes, and Incognito mode).
             Boolean keyTextDark = detectKeyTextDarkMode(kbRoot);
             if (keyTextDark != null) {
+                s.keyTextDark = keyTextDark;
                 s.detectedDark = keyTextDark;
                 sLastDetectedDark = keyTextDark;
                 return keyTextDark;
@@ -1545,6 +1547,13 @@ public final class XiaomiHyperMaterial {
                 s.detectedDark = dark;
                 sLastDetectedDark = dark;
                 return dark;
+            }
+            // Panels without letters (toolbox, customize page, writing tools) follow the theme the
+            // letters last showed; the system's mode can be the opposite of the chosen theme.
+            if (s.keyTextDark != null) {
+                s.detectedDark = s.keyTextDark;
+                sLastDetectedDark = s.keyTextDark;
+                return s.keyTextDark;
             }
         }
 
@@ -2483,6 +2492,8 @@ public final class XiaomiHyperMaterial {
         int lastZeroChildCount = -1;
 
         Boolean detectedDark;
+        /** Last polarity read from the key letters themselves. */
+        Boolean keyTextDark;
         int lastUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
         int lastContextUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
         boolean lastDark;
@@ -2680,6 +2691,7 @@ public final class XiaomiHyperMaterial {
             trackFloatingDrag = false;
             uiModeRecheckPosted = false;
             detectedDark = null;
+            keyTextDark = null;
             lastUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
             lastContextUiModeNight = Configuration.UI_MODE_NIGHT_UNDEFINED;
             detachWatchers();

@@ -157,6 +157,9 @@ final class GboardExtras {
             flags.put("writing_tools_enable_hybrid", Boolean.FALSE);
             flags.put("enable_on_device_proofread", Boolean.FALSE);
             flags.put("writing_tools_v2_backend_type", 1L);
+            // Google's prompt screen for an empty text box gets no answer from the server; without
+            // it Gboard asks for text first, and the working tools open as usual.
+            flags.put("enable_writing_tools_v2", Boolean.FALSE);
             flags.put("writing_tools_language_similarity_threshold", 0d);
             flags.put("writing_helper_model_version", "202408051448_prod_sd_config");
             flags.put("writing_helper_voice_input_model_version", "202408051448_prod_sd_config");
